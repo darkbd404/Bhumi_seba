@@ -2,26 +2,47 @@ package com.example.engine
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
 
+data class ExportArtifactRef(
+    val uri: Uri?,
+    val displayPath: String,
+    val mimeType: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
 /**
- * Platform-agnostic OutputStream / FileOutputStream wrapper for saving PNG and PDF
- * exports reliably across Android (MediaStore Q+ and legacy FileOutputStream) and
- * Windows / PC / JVM environments.
+ * Platform-agnostic OutputStream / FileOutputStream wrapper for saving PNG, PDF, DOCX, CSV, KMZ,
+ * and ZIP exports reliably across Android (MediaStore Q+, FileProvider fallback) and JVM/PC tests.
  */
 object ExportStreamWriter {
+
+    private val _lastExport = MutableStateFlow<ExportArtifactRef?>(null)
+    val lastExport: StateFlow<ExportArtifactRef?> = _lastExport.asStateFlow()
+
+    fun recordExport(uri: Uri?, displayPath: String, mimeType: String) {
+        _lastExport.value = ExportArtifactRef(
+            uri = uri,
+            displayPath = displayPath,
+            mimeType = mimeType,
+            timestampMillis = System.currentTimeMillis()
+        )
+    }
 
     fun writeToStream(
         outputStream: OutputStream,
@@ -61,6 +82,92 @@ object ExportStreamWriter {
         return File(File(home, baseFolder), subFolder).apply { mkdirs() }
     }
 
+    fun toSafeUri(context: Context, file: File): Uri {
+        return runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrElse {
+            Uri.fromFile(file)
+        }
+    }
+
+    internal fun sanitizeFileName(rawName: String, requiredExt: String): String {
+        val cleanExt = requiredExt.trim().trimStart('.').lowercase()
+        val cleaned = rawName
+            .trim()
+            .replace(Regex("""[\\/:*?"<>|\u0000-\u001F]"""), "_")
+            .replace(Regex("""\s+"""), "_")
+            .trim('.', '_')
+            .ifBlank { "bhumi_export_${System.currentTimeMillis()}" }
+        val base = if (cleanExt.isNotEmpty() && cleaned.endsWith(".$cleanExt", ignoreCase = true)) {
+            cleaned
+        } else if (cleanExt.isNotEmpty()) {
+            "$cleaned.$cleanExt"
+        } else {
+            cleaned
+        }
+        return if (base.length > 140) {
+            val suffix = if (cleanExt.isNotEmpty()) ".$cleanExt" else ""
+            base.take(140 - suffix.length) + suffix
+        } else base
+    }
+
+    private fun withUniqueSuffix(fileName: String, attempt: Int): String {
+        if (attempt <= 0) return fileName
+        val dot = fileName.lastIndexOf('.')
+        return if (dot > 0) {
+            "${fileName.substring(0, dot)}_${System.currentTimeMillis() % 100000}_${attempt}${fileName.substring(dot)}"
+        } else {
+            "${fileName}_${System.currentTimeMillis() % 100000}_${attempt}"
+        }
+    }
+
+    private fun prepareExportBitmap(src: Bitmap, flattenOpaque: Boolean, maxDim: Int): Bitmap {
+        require(!src.isRecycled && src.width > 0 && src.height > 0) {
+            "রপ্তানির জন্য ছবিটি খালি বা নষ্ট হয়ে গেছে।"
+        }
+        val softwareSrc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && src.config == Bitmap.Config.HARDWARE) {
+            src.copy(Bitmap.Config.ARGB_8888, false)
+        } else src
+
+        val maxSide = maxOf(softwareSrc.width, softwareSrc.height)
+        val scale = if (maxDim in 1 until maxSide) maxDim.toFloat() / maxSide.toFloat() else 1f
+        val targetW = (softwareSrc.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (softwareSrc.height * scale).toInt().coerceAtLeast(1)
+
+        if (!flattenOpaque && scale >= 0.999f && softwareSrc.config == Bitmap.Config.ARGB_8888) {
+            return softwareSrc
+        }
+        val out = Bitmap.createBitmap(
+            targetW,
+            targetH,
+            if (flattenOpaque) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        )
+        val canvas = android.graphics.Canvas(out)
+        if (flattenOpaque) canvas.drawColor(android.graphics.Color.WHITE)
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(
+            softwareSrc,
+            null,
+            android.graphics.RectF(0f, 0f, targetW.toFloat(), targetH.toFloat()),
+            paint
+        )
+        if (softwareSrc !== src && !softwareSrc.isRecycled) softwareSrc.recycle()
+        return out
+    }
+
+    private fun uniqueFile(dir: File, requestedName: String): File {
+        val dotIdx = requestedName.lastIndexOf('.')
+        val stem = if (dotIdx > 0) requestedName.substring(0, dotIdx) else requestedName
+        val ext = if (dotIdx > 0) requestedName.substring(dotIdx) else ""
+        var candidate = File(dir, requestedName)
+        var counter = 1
+        while (candidate.exists() && counter < 500) {
+            candidate = File(dir, "${stem}_${counter}${ext}")
+            counter++
+        }
+        return candidate
+    }
+
     fun savePngBitmap(
         context: Context?,
         bitmap: Bitmap,
@@ -70,48 +177,91 @@ object ExportStreamWriter {
     ): PngExporter.ExportResult {
         val w = bitmap.width
         val h = bitmap.height
-        val safeName = if (fileName.endsWith(".png", ignoreCase = true)) fileName else "$fileName.png"
+        val safeName = sanitizeFileName(fileName, "png")
+        val exportBmp = prepareExportBitmap(bitmap, flattenOpaque = false, maxDim = 0)
 
-        if (desktopFallbackDir != null || context == null) {
-            val dir = desktopFallbackDir ?: resolveDesktopFallbackDir(subFolder, preferDocuments = false)
-            val file = writeToFile(File(dir, safeName)) { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        return try {
+            if (desktopFallbackDir != null || context == null) {
+                val dir = desktopFallbackDir ?: resolveDesktopFallbackDir(subFolder, preferDocuments = false)
+                val file = writeToFile(uniqueFile(dir, safeName)) { out ->
+                    check(exportBmp.compress(Bitmap.CompressFormat.PNG, 100, out)) { "PNG compress failed" }
+                }
+                val uri = Uri.fromFile(file)
+                recordExport(uri, file.absolutePath, "image/png")
+                return PngExporter.ExportResult(uri, file.absolutePath, w, h)
             }
-            bitmap.recycle()
-            return PngExporter.ExportResult(Uri.fromFile(file), file.absolutePath, w, h)
-        }
 
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val relativePath = "${Environment.DIRECTORY_PICTURES}/$subFolder"
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            if (uri != null) {
-                resolver.openOutputStream(uri)?.use { out ->
-                    writeToStream(out) { buffered ->
-                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, buffered)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                var savedMedia: Pair<Uri, String>? = null
+                for (attempt in 0..1) {
+                    val candidateName = withUniqueSuffix(safeName, attempt)
+                    val mediaUri = runCatching {
+                        val relativePath = "${Environment.DIRECTORY_PICTURES}/$subFolder"
+                        val values = ContentValues().apply {
+                            put(MediaStore.Images.Media.DISPLAY_NAME, candidateName)
+                            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                            put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
+                            put(MediaStore.Images.Media.IS_PENDING, 1)
+                        }
+                        val resolver = context.contentResolver
+                        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                            ?: error("MediaStore insert returned null")
+                        try {
+                            val stream = resolver.openOutputStream(uri)
+                                ?: error("Cannot open output stream for $uri")
+                            stream.use { out ->
+                                writeToStream(out) { buffered ->
+                                    check(exportBmp.compress(Bitmap.CompressFormat.PNG, 100, buffered)) {
+                                        "PNG compress returned false"
+                                    }
+                                }
+                            }
+                            values.clear()
+                            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                            resolver.update(uri, values, null, null)
+                            uri
+                        } catch (t: Throwable) {
+                            runCatching { resolver.delete(uri, null, null) }
+                            throw t
+                        }
+                    }.getOrNull()
+                    if (mediaUri != null) {
+                        savedMedia = mediaUri to "Pictures/$subFolder/$candidateName"
+                        break
                     }
                 }
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                if (savedMedia != null) {
+                    recordExport(savedMedia.first, savedMedia.second, "image/png")
+                    return PngExporter.ExportResult(savedMedia.first, savedMedia.second, w, h)
+                }
+            } else {
+                val legacyPublic = runCatching {
+                    @Suppress("DEPRECATION")
+                    val picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                    val targetDir = File(picturesDir, subFolder).apply { mkdirs() }
+                    writeToFile(uniqueFile(targetDir, safeName)) { out ->
+                        check(exportBmp.compress(Bitmap.CompressFormat.PNG, 100, out)) { "PNG compress failed" }
+                    }
+                }.getOrNull()
+                if (legacyPublic != null && legacyPublic.exists() && legacyPublic.length() > 0) {
+                    val uri = toSafeUri(context, legacyPublic)
+                    recordExport(uri, legacyPublic.absolutePath, "image/png")
+                    return PngExporter.ExportResult(uri, legacyPublic.absolutePath, w, h)
+                }
             }
-            bitmap.recycle()
-            PngExporter.ExportResult(uri, "Pictures/$subFolder/$safeName", w, h)
-        } else {
-            @Suppress("DEPRECATION")
-            val picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
-            val targetDir = File(picturesDir, subFolder).apply { mkdirs() }
-            val file = writeToFile(File(targetDir, safeName)) { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+
+            // Guaranteed fallback to app external Pictures / filesDir with FileProvider Uri
+            val fallbackBase = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir
+            val fallbackDir = File(fallbackBase, subFolder).apply { mkdirs() }
+            val fallbackFile = writeToFile(uniqueFile(fallbackDir, safeName)) { out ->
+                check(exportBmp.compress(Bitmap.CompressFormat.PNG, 100, out)) { "PNG compress failed" }
             }
-            bitmap.recycle()
-            PngExporter.ExportResult(Uri.fromFile(file), file.absolutePath, w, h)
+            val uri = toSafeUri(context, fallbackFile)
+            recordExport(uri, fallbackFile.absolutePath, "image/png")
+            PngExporter.ExportResult(uri, fallbackFile.absolutePath, w, h)
+        } finally {
+            if (exportBmp !== bitmap && !exportBmp.isRecycled) exportBmp.recycle()
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
 
@@ -124,41 +274,21 @@ object ExportStreamWriter {
     ): PngExporter.ExportResult {
         val w = bitmap.width
         val h = bitmap.height
-        val safeName = if (fileName.endsWith(".pdf", ignoreCase = true)) fileName else "$fileName.pdf"
+        val safeName = sanitizeFileName(fileName, "pdf")
 
-        val nativePdfResult = runCatching {
-            val pdfDoc = PdfDocument()
-            try {
-                val pageInfo = PdfDocument.PageInfo.Builder(w, h, 1).create()
-                val page = pdfDoc.startPage(pageInfo)
-                page.canvas.drawBitmap(bitmap, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
-                pdfDoc.finishPage(page)
-                savePdfDocument(context, pdfDoc, w, h, safeName, subFolder, desktopFallbackDir)
-            } finally {
-                runCatching { pdfDoc.close() }
-            }
-        }.getOrNull()
-
-        if (nativePdfResult != null) {
-            val validDesktop = desktopFallbackDir == null ||
-                (File(nativePdfResult.displayPath).let { it.exists() && it.length() > 16 })
-            if (validDesktop) {
-                bitmap.recycle()
-                return nativePdfResult
-            }
-        }
-
-        // Portable pure-Kotlin PDF 1.4 writer fallback (works on Windows/PC/JVM as well as Android)
         return try {
             val pdfBytes = encodeBitmapAsPortablePdfBytes(bitmap)
-            if (desktopFallbackDir != null || context == null) {
-                val dir = desktopFallbackDir ?: resolveDesktopFallbackDir(subFolder, preferDocuments = true)
-                val file = writeToFile(File(dir, safeName)) { out -> out.write(pdfBytes) }
-                PngExporter.ExportResult(Uri.fromFile(file), file.absolutePath, w, h)
-            } else {
-                val path = saveBinaryFileToDownloads(context, pdfBytes, safeName, "application/pdf", subFolder)
-                PngExporter.ExportResult(null, path, w, h)
-            }
+            check(pdfBytes.isNotEmpty()) { "PDF ডাটা তৈরি করা যায়নি।" }
+            val res = saveBinaryFileToDownloadsWithResult(
+                context = context,
+                bytes = pdfBytes,
+                fileName = safeName,
+                mimeType = "application/pdf",
+                subFolder = subFolder,
+                desktopFallbackDir = desktopFallbackDir,
+                preferDocumentsForDesktop = true
+            )
+            PngExporter.ExportResult(res.uri, res.displayPath, w, h)
         } finally {
             if (!bitmap.isRecycled) bitmap.recycle()
         }
@@ -168,7 +298,8 @@ object ExportStreamWriter {
         encodeBitmapsAsPortablePdfBytes(listOf(bitmap))
 
     internal fun encodeBitmapsAsPortablePdfBytes(bitmaps: List<Bitmap>): ByteArray {
-        val safePages = bitmaps.ifEmpty { return ByteArray(0) }
+        val safePages = bitmaps.filter { !it.isRecycled && it.width > 0 && it.height > 0 }
+            .ifEmpty { return ByteArray(0) }
         return encodeToByteArray { out ->
             val offsets = mutableListOf(0L)
             var pos = 0L
@@ -182,7 +313,6 @@ object ExportStreamWriter {
                 pos += b.size
             }
 
-            // Object layout: 1 = Catalog, 2 = Pages, then for each page i: (3 + 3*i)=Page, (4 + 3*i)=Image, (5 + 3*i)=Contents
             val pageObjIds = safePages.indices.map { 3 + it * 3 }
             writeAscii("%PDF-1.4\n%BSD\n")
             offsets += pos
@@ -190,11 +320,18 @@ object ExportStreamWriter {
             offsets += pos
             writeAscii("2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.joinToString(" ") { "$it 0 R" }}] /Count ${safePages.size} >>\nendobj\n")
 
-            safePages.forEachIndexed { idx, bitmap ->
-                val w = bitmap.width.coerceAtLeast(1)
-                val h = bitmap.height.coerceAtLeast(1)
-                val imgBytes = encodeToByteArray { bOut ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, bOut)
+            safePages.forEachIndexed { idx, rawBitmap ->
+                val flatBmp = prepareExportBitmap(rawBitmap, flattenOpaque = true, maxDim = 3600)
+                val w = flatBmp.width.coerceAtLeast(1)
+                val h = flatBmp.height.coerceAtLeast(1)
+                val imgBytes = try {
+                    encodeToByteArray { bOut ->
+                        check(flatBmp.compress(Bitmap.CompressFormat.JPEG, 92, bOut)) {
+                            "JPEG PDF embed compress failed"
+                        }
+                    }
+                } finally {
+                    if (flatBmp !== rawBitmap && !flatBmp.isRecycled) flatBmp.recycle()
                 }
                 val pageW = if (w > h) 842 else 595
                 val pageH = ((pageW.toDouble() * h) / w).toInt().coerceAtLeast(1)
@@ -231,47 +368,18 @@ object ExportStreamWriter {
         subFolder: String = "BhumiSebaDigital",
         desktopFallbackDir: File? = null
     ): PngExporter.ExportResult {
-        val safeName = if (fileName.endsWith(".pdf", ignoreCase = true)) fileName else "$fileName.pdf"
-
-        if (desktopFallbackDir != null || context == null) {
-            val dir = desktopFallbackDir ?: resolveDesktopFallbackDir(subFolder, preferDocuments = true)
-            val file = writeToFile(File(dir, safeName)) { out ->
-                pdfDoc.writeTo(out)
-            }
-            return PngExporter.ExportResult(Uri.fromFile(file), file.absolutePath, width, height)
-        }
-
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val relativePath = "${Environment.DIRECTORY_DOCUMENTS}/$subFolder"
-            val values = ContentValues().apply {
-                put(MediaStore.Files.FileColumns.DISPLAY_NAME, safeName)
-                put(MediaStore.Files.FileColumns.MIME_TYPE, "application/pdf")
-                put(MediaStore.Files.FileColumns.RELATIVE_PATH, relativePath)
-                put(MediaStore.Files.FileColumns.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            val uri = resolver.insert(collection, values)
-            if (uri != null) {
-                resolver.openOutputStream(uri)?.use { out ->
-                    writeToStream(out) { buffered ->
-                        pdfDoc.writeTo(buffered)
-                    }
-                }
-                values.clear()
-                values.put(MediaStore.Files.FileColumns.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-            }
-            PngExporter.ExportResult(uri, "Documents/$subFolder/$safeName", width, height)
-        } else {
-            @Suppress("DEPRECATION")
-            val docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-            val targetDir = File(docsDir, subFolder).apply { mkdirs() }
-            val file = writeToFile(File(targetDir, safeName)) { out ->
-                pdfDoc.writeTo(out)
-            }
-            PngExporter.ExportResult(Uri.fromFile(file), file.absolutePath, width, height)
-        }
+        val safeName = sanitizeFileName(fileName, "pdf")
+        val pdfBytes = encodeToByteArray { out -> pdfDoc.writeTo(out) }
+        val res = saveBinaryFileToDownloadsWithResult(
+            context = context,
+            bytes = pdfBytes,
+            fileName = safeName,
+            mimeType = "application/pdf",
+            subFolder = subFolder,
+            desktopFallbackDir = desktopFallbackDir,
+            preferDocumentsForDesktop = true
+        )
+        return PngExporter.ExportResult(res.uri, res.displayPath, width, height)
     }
 
     fun saveBinaryFileToDownloads(
@@ -281,33 +389,127 @@ object ExportStreamWriter {
         mimeType: String,
         subFolder: String = "BhumiSebaDigital"
     ): String {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$subFolder"
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            if (uri != null) {
-                resolver.openOutputStream(uri)?.use { out ->
-                    writeToStream(out) { buffered -> buffered.write(bytes) }
-                }
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-            }
-            "Downloads/$subFolder/$fileName"
-        } else {
-            @Suppress("DEPRECATION")
-            val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val targetDir = File(dlDir, subFolder).apply { mkdirs() }
-            val file = writeToFile(File(targetDir, fileName)) { out ->
-                out.write(bytes)
-            }
-            file.absolutePath
+        return saveBinaryFileToDownloadsWithResult(
+            context = context,
+            bytes = bytes,
+            fileName = fileName,
+            mimeType = mimeType,
+            subFolder = subFolder
+        ).displayPath
+    }
+
+    fun saveBinaryFileToDownloadsWithResult(
+        context: Context?,
+        bytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        subFolder: String = "BhumiSebaDigital",
+        desktopFallbackDir: File? = null,
+        preferDocumentsForDesktop: Boolean = true
+    ): PngExporter.ExportResult {
+        require(bytes.isNotEmpty()) { "ফাইলের তথ্য খালি।" }
+        val extHint = fileName.substringAfterLast('.', "").takeIf { it.length in 1..6 }.orEmpty()
+        val safeFileName = sanitizeFileName(fileName, extHint)
+
+        if (desktopFallbackDir != null || context == null) {
+            val dir = desktopFallbackDir ?: resolveDesktopFallbackDir(subFolder, preferDocuments = preferDocumentsForDesktop)
+            val file = writeToFile(uniqueFile(dir, safeFileName)) { out -> out.write(bytes) }
+            val uri = Uri.fromFile(file)
+            recordExport(uri, file.absolutePath, mimeType)
+            return PngExporter.ExportResult(uri, file.absolutePath, 0, 0)
         }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var savedMedia: Pair<Uri, String>? = null
+            for (attempt in 0..1) {
+                val candidateName = withUniqueSuffix(safeFileName, attempt)
+                val mediaUri = runCatching {
+                    val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$subFolder"
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, candidateName)
+                        put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                        put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: error("MediaStore Downloads insert returned null")
+                    try {
+                        val stream = resolver.openOutputStream(uri)
+                            ?: error("Cannot open Downloads stream for $uri")
+                        stream.use { out ->
+                            writeToStream(out) { buffered -> buffered.write(bytes) }
+                        }
+                        values.clear()
+                        values.put(MediaStore.Downloads.IS_PENDING, 0)
+                        resolver.update(uri, values, null, null)
+                        uri
+                    } catch (t: Throwable) {
+                        runCatching { resolver.delete(uri, null, null) }
+                        throw t
+                    }
+                }.getOrNull()
+
+                if (mediaUri != null) {
+                    savedMedia = mediaUri to "Downloads/$subFolder/$candidateName"
+                    break
+                }
+            }
+            if (savedMedia != null) {
+                recordExport(savedMedia.first, savedMedia.second, mimeType)
+                return PngExporter.ExportResult(savedMedia.first, savedMedia.second, 0, 0)
+            }
+        } else {
+            val legacyFile = runCatching {
+                @Suppress("DEPRECATION")
+                val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val targetDir = File(dlDir, subFolder).apply { mkdirs() }
+                writeToFile(uniqueFile(targetDir, safeFileName)) { out -> out.write(bytes) }
+            }.getOrNull()
+            if (legacyFile != null && legacyFile.exists() && legacyFile.length() >= bytes.size) {
+                val uri = toSafeUri(context, legacyFile)
+                recordExport(uri, legacyFile.absolutePath, mimeType)
+                return PngExporter.ExportResult(uri, legacyFile.absolutePath, 0, 0)
+            }
+        }
+
+        // Guaranteed fallback to app external Downloads / filesDir with safe FileProvider URI
+        val fallbackBase = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        val fallbackDir = File(fallbackBase, subFolder).apply { mkdirs() }
+        val fallbackFile = writeToFile(uniqueFile(fallbackDir, safeFileName)) { out -> out.write(bytes) }
+        val uri = toSafeUri(context, fallbackFile)
+        recordExport(uri, fallbackFile.absolutePath, mimeType)
+        return PngExporter.ExportResult(uri, fallbackFile.absolutePath, 0, 0)
+    }
+
+    fun openExportedUri(context: Context, uri: Uri, mimeType: String): Boolean {
+        return runCatching {
+            val resolvedUri = if (uri.scheme == "file") {
+                val f = uri.path?.let { File(it) }
+                if (f != null && f.exists()) toSafeUri(context, f) else uri
+            } else uri
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(resolvedUri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "ফাইল খুলুন"))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun shareExportedUri(context: Context, uri: Uri, mimeType: String, title: String = "ফাইল শেয়ার"): Boolean {
+        return runCatching {
+            val resolvedUri = if (uri.scheme == "file") {
+                val f = uri.path?.let { File(it) }
+                if (f != null && f.exists()) toSafeUri(context, f) else uri
+            } else uri
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, resolvedUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
     }
 }

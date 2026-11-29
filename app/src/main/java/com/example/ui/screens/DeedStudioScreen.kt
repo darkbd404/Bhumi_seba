@@ -17,10 +17,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.graphics.Bitmap
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -28,31 +33,46 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.AppPreferences
 import com.example.data.WorkstationRepository
 import com.example.engine.DocumentAndReportEngine
 import com.example.engine.ExportStreamWriter
+import com.example.model.CustomKhatianDocument
 import com.example.model.DeedDraftDocument
 import com.example.model.DeedTemplateType
+import com.example.model.PaperEngineConfig
+import com.example.model.PaperPreset
+import com.example.model.SavedSurveyProject
 import com.example.ui.components.BottomSwipeToastBanner
+import com.example.ui.components.VintagePaperRenderer
 import com.example.ui.components.VintageStampPaperCard
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.TealSecondary
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.UUID
 
 @Composable
@@ -61,7 +81,9 @@ fun DeedStudioScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember(context) { WorkstationRepository.getInstance(context) }
+    val prefs = remember(context) { AppPreferences(context) }
     var doc by remember {
         mutableStateOf(
             DeedDraftDocument(
@@ -73,10 +95,15 @@ fun DeedStudioScreen(
                 mouza = "পুবাইল",
                 jlNumber = "৮৫",
                 khatianType = "বিএস (BS)",
-                areaDecimal = "10.00"
+                areaDecimal = "10.00",
+                bangabdaDate = DocumentAndReportEngine.formatBangabdaDate()
             )
         )
     }
+    var paperCfg by remember { mutableStateOf(VintagePaperRenderer.defaultConfig) }
+    var showAutoGenDialog by remember { mutableStateOf(false) }
+    var autoGenKhatians by remember { mutableStateOf<List<CustomKhatianDocument>>(emptyList()) }
+    var autoGenProjects by remember { mutableStateOf<List<SavedSurveyProject>>(emptyList()) }
     var toast by remember { mutableStateOf<String?>(null) }
     val previewText = remember(doc) { DocumentAndReportEngine.buildDeedText(doc) }
 
@@ -113,6 +140,43 @@ fun DeedStudioScreen(
                     LegalPrecisionNoticeBanner(
                         text = DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_BN
                     )
+                }
+
+                // Auto-Generate Deed Banner
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .neuSurface(cornerRadius = 18.dp, elevation = 4.dp)
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("অটো-জেনারেট দলিল (১০০৳ পুরাতন কাগজ)", fontWeight = FontWeight.Bold, color = EmeraldPrimary)
+                            Text("সংরক্ষিত খতিয়ান/মৌজা ম্যাপ বা প্রজেক্ট থেকে ১ ক্লিকেই সম্পূর্ণ দলিল তৈরি করুন", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    val khList = runCatching { prefs.customKhatiansFlow.first() }.getOrDefault(emptyList())
+                                    val prList = runCatching { prefs.savedProjectsFlow.first() }.getOrDefault(emptyList())
+                                    withContext(Dispatchers.Main) {
+                                        autoGenKhatians = khList
+                                        autoGenProjects = prList
+                                        showAutoGenDialog = true
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                            modifier = Modifier.testTag("deed_auto_generate_btn")
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("অটো জেনারেট")
+                        }
+                    }
                 }
 
                 item {
@@ -291,6 +355,15 @@ fun DeedStudioScreen(
                             minLines = 2,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (doc.templateType == DeedTemplateType.CUSTOM_BLANK || doc.customFieldsText.isNotBlank()) {
+                            OutlinedTextField(
+                                value = doc.customFieldsText,
+                                onValueChange = { doc = doc.copy(customFieldsText = it) },
+                                label = { Text("কাস্টম খালি নথির অতিরিক্ত তথ্য / কলাম (Custom Fields)") },
+                                minLines = 3,
+                                modifier = Modifier.fillMaxWidth().testTag("deed_custom_fields_input")
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(value = doc.witness1, onValueChange = { doc = doc.copy(witness1 = it) }, label = { Text("১ম সাক্ষী") }, singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(value = doc.witness2, onValueChange = { doc = doc.copy(witness2 = it) }, label = { Text("২য় সাক্ষী") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -307,12 +380,68 @@ fun DeedStudioScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("প্রাচীন কাগজ প্রিভিউ ও রপ্তানি (PDF / PNG / DOCX)", fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("প্রাচীন কাগজ প্রিভিউ ও রপ্তানি", fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("পুরাতন কাগজ", style = MaterialTheme.typography.labelSmall)
+                                Spacer(Modifier.width(4.dp))
+                                Switch(
+                                    checked = paperCfg.enabled && paperCfg.preset != PaperPreset.CLEAN_WHITE,
+                                    onCheckedChange = { on ->
+                                        paperCfg = if (on) {
+                                            paperCfg.copy(enabled = true, preset = PaperPreset.TORN_100_STAMP)
+                                        } else {
+                                            paperCfg.copy(enabled = false, preset = PaperPreset.CLEAN_WHITE)
+                                        }
+                                        doc = doc.copy(paperConfig = paperCfg)
+                                    }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PaperPreset.entries.forEach { preset ->
+                                FilterChip(
+                                    selected = paperCfg.preset == preset,
+                                    onClick = {
+                                        paperCfg = paperCfg.copy(preset = preset, enabled = preset != PaperPreset.CLEAN_WHITE)
+                                        doc = doc.copy(paperConfig = paperCfg)
+                                    },
+                                    label = { Text(preset.labelBn, maxLines = 1) }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("পরিষ্কার সাদা কপিও সাথে সেভ করুন", style = MaterialTheme.typography.bodySmall)
+                            Switch(
+                                checked = paperCfg.saveCleanCopyAlongside,
+                                onCheckedChange = {
+                                    paperCfg = paperCfg.copy(saveCleanCopyAlongside = it)
+                                    doc = doc.copy(paperConfig = paperCfg)
+                                }
+                            )
+                        }
+
                         VintageStampPaperCard(
                             headerTitle = doc.title.ifBlank { doc.templateType.titleBn },
-                            stampBadge = "১০০ টাকা স্ট্যাম্প শৈলী (খসড়া)",
+                            stampBadge = paperCfg.preset.badgeBn,
                             serialNumber = "নং- ${doc.id.take(8).uppercase()}",
-                            disclaimerText = if (doc.languageBn) DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_BN else DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_EN
+                            disclaimerText = if (doc.languageBn) DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_BN else DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_EN,
+                            paperConfig = paperCfg
                         ) {
                             Text(
                                 text = previewText,
@@ -323,54 +452,222 @@ fun DeedStudioScreen(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Button(
                                 onClick = {
-                                    repo.saveDeedDraft(doc.copy(updatedAtMillis = System.currentTimeMillis()))
+                                    repo.saveDeedDraft(doc.copy(paperConfig = paperCfg, updatedAtMillis = System.currentTimeMillis()))
                                     toast = "দলিল খসড়া ভল্টে সেভ হয়েছে!"
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                 modifier = Modifier.weight(1f).testTag("save_deed_draft")
                             ) {
                                 Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("সেভ")
+                                Spacer(Modifier.width(3.dp))
+                                Text("সেভ", maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = {
-                                    val bmp = DocumentAndReportEngine.renderDeedDraftBitmap(doc)
-                                    val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Deed_${doc.templateType.name}")
-                                    toast = "PDF সেভ: ${res.displayPath}"
+                                    val snapDoc = doc.copy(paperConfig = paperCfg)
+                                    val snapCfg = paperCfg
+                                    scope.launch(Dispatchers.IO) {
+                                        val bmp = DocumentAndReportEngine.renderDeedDraftBitmap(snapDoc, overridePaperConfig = snapCfg)
+                                        val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Deed_${snapDoc.templateType.name}")
+                                        if (snapCfg.saveCleanCopyAlongside && snapCfg.enabled) {
+                                            val cleanBmp = DocumentAndReportEngine.renderDeedDraftBitmap(
+                                                snapDoc,
+                                                overridePaperConfig = snapCfg.copy(enabled = false, preset = PaperPreset.CLEAN_WHITE)
+                                            )
+                                            ExportStreamWriter.savePdfBitmap(context, cleanBmp, "Deed_${snapDoc.templateType.name}_CLEAN")
+                                        }
+                                        withContext(Dispatchers.Main) {
+                                            toast = "PDF সেভ: ${res.displayPath}"
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.weight(1f).testTag("export_deed_pdf")
                             ) {
                                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("PDF")
+                                Spacer(Modifier.width(3.dp))
+                                Text("PDF", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val snapDoc = doc.copy(paperConfig = paperCfg)
+                                    val snapCfg = paperCfg
+                                    scope.launch(Dispatchers.IO) {
+                                        val bmp = DocumentAndReportEngine.renderDeedDraftBitmap(snapDoc, overridePaperConfig = snapCfg)
+                                        val res = ExportStreamWriter.savePngBitmap(context, bmp, "Deed_${snapDoc.templateType.name}")
+                                        if (snapCfg.saveCleanCopyAlongside && snapCfg.enabled) {
+                                            val cleanBmp = DocumentAndReportEngine.renderDeedDraftBitmap(
+                                                snapDoc,
+                                                overridePaperConfig = snapCfg.copy(enabled = false, preset = PaperPreset.CLEAN_WHITE)
+                                            )
+                                            ExportStreamWriter.savePngBitmap(context, cleanBmp, "Deed_${snapDoc.templateType.name}_CLEAN")
+                                        }
+                                        withContext(Dispatchers.Main) {
+                                            toast = "PNG সেভ: ${res.displayPath}"
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).testTag("deed_export_png")
+                            ) {
+                                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text("PNG", maxLines = 1)
                             }
                             Button(
                                 onClick = {
-                                    val bytes = DocumentAndReportEngine.buildDocxBytes(doc.title, previewText)
-                                    val res = DocumentAndReportEngine.saveBinaryDocument(
-                                        context,
-                                        "Deed_${doc.templateType.name}_${System.currentTimeMillis()}.docx",
-                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                        bytes
-                                    )
-                                    toast = "Word (.docx) সেভ: ${res.displayPath}"
+                                    val titleCopy = doc.title
+                                    val bodyCopy = previewText
+                                    val tmplName = doc.templateType.name
+                                    scope.launch(Dispatchers.IO) {
+                                        val bytes = DocumentAndReportEngine.buildDocxBytes(titleCopy, bodyCopy)
+                                        val res = DocumentAndReportEngine.saveBinaryDocument(
+                                            context,
+                                            "Deed_${tmplName}_${System.currentTimeMillis()}.docx",
+                                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                            bytes
+                                        )
+                                        withContext(Dispatchers.Main) {
+                                            toast = "Word (.docx) সেভ: ${res.displayPath}"
+                                        }
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
                                 modifier = Modifier.weight(1f).testTag("export_deed_docx")
                             ) {
                                 Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("DOCX")
+                                Spacer(Modifier.width(3.dp))
+                                Text("DOCX", maxLines = 1)
                             }
                         }
                     }
                 }
             }
+        }
+
+        if (showAutoGenDialog) {
+            AlertDialog(
+                onDismissRequest = { showAutoGenDialog = false },
+                title = { Text("অটো-জেনারেট দলিল উৎস নির্বাচন", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("সংরক্ষিত খতিয়ান, মৌজা ম্যাপ বা প্রজেক্ট থেকে স্বয়ংক্রিয়ভাবে দলিলের তথ্য ও শর্ত তৈরি করুন:", style = MaterialTheme.typography.bodySmall)
+                        autoGenKhatians.take(4).forEach { kh ->
+                            Surface(
+                                color = EmeraldPrimary.copy(alpha = 0.09f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        val totalDec = kh.dags.sumOf { it.thisKhatianDecimal.takeIf { d -> d > 0 } ?: it.totalDecimal }
+                                        val firstOwner = kh.owners.firstOrNull()
+                                        doc = doc.copy(
+                                            district = kh.district.ifBlank { doc.district },
+                                            upazila = kh.upazila.ifBlank { doc.upazila },
+                                            mouza = kh.mouzaName.ifBlank { doc.mouza },
+                                            jlNumber = kh.jlNumber.ifBlank { doc.jlNumber },
+                                            khatianType = kh.khatianType,
+                                            khatianNumber = kh.khatianNumber,
+                                            dagNumber = kh.dags.joinToString(", ") { it.dagNumber },
+                                            landClass = kh.dags.firstOrNull()?.landClass ?: doc.landClass,
+                                            areaDecimal = if (totalDec > 0.0) String.format(Locale.US, "%.2f", totalDec) else doc.areaDecimal,
+                                            firstPartyName = firstOwner?.name ?: doc.firstPartyName,
+                                            firstPartyAddress = firstOwner?.address ?: doc.firstPartyAddress,
+                                            bangabdaDate = DocumentAndReportEngine.formatBangabdaDate(),
+                                            termsAndConditions = DocumentAndReportEngine.defaultTermsForTemplate(doc.templateType, doc.languageBn)
+                                        )
+                                        paperCfg = paperCfg.copy(enabled = true, preset = PaperPreset.TORN_100_STAMP)
+                                        showAutoGenDialog = false
+                                        toast = "খতিয়ান নং ${kh.khatianNumber} থেকে দলিল অটো-তৈরি হয়েছে!"
+                                    }
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text("খতিয়ান #${kh.khatianNumber} — ${kh.mouzaName}", fontWeight = FontWeight.Bold, color = EmeraldPrimary)
+                                    Text("${kh.owners.firstOrNull()?.name ?: "মালিক"} • ${kh.dags.size} দাগ", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        autoGenProjects.take(3).forEach { pr ->
+                            Surface(
+                                color = TealSecondary.copy(alpha = 0.09f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        val firstPlot = pr.savedPlots.firstOrNull()
+                                        doc = doc.copy(
+                                            title = "${doc.templateType.titleBn} — ${pr.title}",
+                                            khatianNumber = firstPlot?.khatianNumber?.ifBlank { doc.khatianNumber } ?: doc.khatianNumber,
+                                            dagNumber = pr.savedPlots.mapNotNull { it.dagNumber.takeIf(String::isNotBlank) }.joinToString(", ").ifBlank { doc.dagNumber },
+                                            areaDecimal = if (pr.decimalArea > 0.0) String.format(Locale.US, "%.2f", pr.decimalArea) else doc.areaDecimal,
+                                            firstPartyName = firstPlot?.ownerName?.ifBlank { doc.firstPartyName } ?: doc.firstPartyName,
+                                            bangabdaDate = DocumentAndReportEngine.formatBangabdaDate(),
+                                            termsAndConditions = DocumentAndReportEngine.defaultTermsForTemplate(doc.templateType, doc.languageBn)
+                                        )
+                                        paperCfg = paperCfg.copy(enabled = true, preset = PaperPreset.TORN_100_STAMP)
+                                        showAutoGenDialog = false
+                                        toast = "প্রজেক্ট '${pr.title}' থেকে দলিল অটো-তৈরি হয়েছে!"
+                                    }
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text("ম্যাপ প্রজেক্ট: ${pr.title}", fontWeight = FontWeight.Bold, color = TealSecondary)
+                                    Text("${String.format(Locale.US, "%.2f", pr.decimalArea)} শতক • ${pr.itemCount} দাগ", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .testTag("auto_gen_bd_sample_btn")
+                                .clickable {
+                                    val uni = repo.snapshot.value.unifiedProjects.firstOrNull()
+                                    doc = doc.copy(
+                                        firstPartyName = uni?.ownerName?.ifBlank { "মোঃ আবদুর রহিম" } ?: "মোঃ আবদুর রহিম",
+                                        firstPartyFather = "মৃত হাজী আবদুল করিম",
+                                        firstPartyAddress = "গ্রাম: পুবাইল, গাজীপুর",
+                                        secondPartyName = "মোছাঃ সালমা বেগম",
+                                        secondPartyFather = "মোঃ রফিকুল ইসলাম",
+                                        secondPartyAddress = "টঙ্গী, গাজীপুর",
+                                        district = uni?.district?.ifBlank { "গাজীপুর" } ?: "গাজীপুর",
+                                        upazila = uni?.upazila?.ifBlank { "গাজীপুর সদর" } ?: "গাজীপুর সদর",
+                                        mouza = uni?.mouza?.ifBlank { "পুবাইল" } ?: "পুবাইল",
+                                        jlNumber = uni?.jlNumber?.ifBlank { "৮৫" } ?: "৮৫",
+                                        khatianNumber = uni?.khatianNumbers?.ifBlank { "৪১২" } ?: "৪১২",
+                                        dagNumber = uni?.dagNumbers?.ifBlank { "১০৪২, ১০৪৩" } ?: "১০৪২, ১০৪৩",
+                                        areaDecimal = if ((uni?.totalDecimalArea ?: 0.0) > 0.0) String.format(Locale.US, "%.2f", uni!!.totalDecimalArea) else "12.50",
+                                        transactionValueBdt = "1500000",
+                                        boundaryNorth = "পাকা রাস্তা",
+                                        boundarySouth = "দাগ নং ১০৪৫",
+                                        boundaryEast = "দাগ নং ১০৪৪",
+                                        boundaryWest = "খাল পাড়",
+                                        witness1 = "মোঃ কামাল হোসেন",
+                                        witness2 = "মোঃ শফিকুল ইসলাম",
+                                        bangabdaDate = DocumentAndReportEngine.formatBangabdaDate(),
+                                        termsAndConditions = DocumentAndReportEngine.defaultTermsForTemplate(doc.templateType, doc.languageBn)
+                                    )
+                                    paperCfg = paperCfg.copy(enabled = true, preset = PaperPreset.TORN_100_STAMP)
+                                    showAutoGenDialog = false
+                                    toast = "সম্পূর্ণ বাংলাদেশি ১০০৳ স্ট্যাম্প দলিল অটো-তৈরি হয়েছে!"
+                                }
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text("স্ট্যান্ডার্ড বাংলাদেশি দলিল টেমপ্লেট (অটো-ফিল)", fontWeight = FontWeight.Bold)
+                                Text("সম্পূর্ণ পক্ষ, চৌহদ্দি, বঙ্গাব্দ তারিখ ও কথায় টাকা অটো পূরণ", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showAutoGenDialog = false }) { Text("বন্ধ") }
+                }
+            )
         }
 
         BottomSwipeToastBanner(

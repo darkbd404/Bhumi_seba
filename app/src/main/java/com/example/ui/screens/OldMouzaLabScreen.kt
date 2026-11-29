@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +66,11 @@ import com.example.ui.components.NeuPillChip
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun OldMouzaLabScreen(
@@ -75,6 +80,7 @@ fun OldMouzaLabScreen(
     val context = LocalContext.current
     val repo = remember(context) { ExpansionRepository.getInstance(context) }
     val snap by repo.snapshot.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
 
     var activeTab by remember { mutableIntStateOf(0) }
     var toast by remember { mutableStateOf<String?>(null) }
@@ -137,9 +143,11 @@ fun OldMouzaLabScreen(
     var westDag by remember { mutableStateOf("১০৩৯") }
     var westLen by remember { mutableStateOf("55") }
     var csAreaComp by remember { mutableStateOf("33.0") }
+    var saAreaComp by remember { mutableStateOf("33.2") }
     var rsAreaComp by remember { mutableStateOf("33.5") }
     var bsAreaComp by remember { mutableStateOf("32.8") }
     var fieldAreaComp by remember { mutableStateOf("32.65") }
+    var timeTravelStageIdx by remember { mutableFloatStateOf(3f) }
 
     // A09 Cadastral Print
     var printPaper by remember { mutableStateOf("A3") }
@@ -242,11 +250,15 @@ fun OldMouzaLabScreen(
                                     )
                                     OutlinedButton(
                                         onClick = {
-                                            val copy = bmp.copy(Bitmap.Config.ARGB_8888, false)
-                                            val res = ExportStreamWriter.savePngBitmap(context, copy, "clean_mouza_${System.currentTimeMillis()}")
-                                            toast = "পরিষ্কার ম্যাপ সংরক্ষিত: ${res.displayPath}"
+                                            scope.launch {
+                                                val res = withContext(Dispatchers.IO) {
+                                                    val copy = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                                                    ExportStreamWriter.savePngBitmap(context, copy, "clean_mouza_${System.currentTimeMillis()}")
+                                                }
+                                                toast = "পরিষ্কার ম্যাপ সংরক্ষিত: ${res.displayPath}"
+                                            }
                                         },
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier.fillMaxWidth().testTag("export_clean_mouza_png_btn")
                                     ) { Text("পরিষ্কার ম্যাপ PNG হিসেবে সেভ করুন") }
                                 }
                             }
@@ -431,9 +443,10 @@ fun OldMouzaLabScreen(
                                 }
 
                                 Spacer(Modifier.height(6.dp))
-                                Text("A08. CS / RS / BS ও সরেজমিন ক্ষেত্রফল তুলনা", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("A08. CS / SA / RS / BS ও সরেজমিন ক্ষেত্রফল তুলনা", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedTextField(csAreaComp, { csAreaComp = it }, label = { Text("CS শতক") }, modifier = Modifier.weight(1f), singleLine = true)
+                                    OutlinedTextField(saAreaComp, { saAreaComp = it }, label = { Text("SA শতক") }, modifier = Modifier.weight(1f), singleLine = true)
                                     OutlinedTextField(rsAreaComp, { rsAreaComp = it }, label = { Text("RS শতক") }, modifier = Modifier.weight(1f), singleLine = true)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -446,6 +459,56 @@ fun OldMouzaLabScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = if (kotlin.math.abs(diffFieldVsBs) > 0.25) Color(0xFFC62828) else EmeraldPrimary
                                 )
+
+                                Spacer(Modifier.height(6.dp))
+                                Text("N05. টাইম-ট্রাভেল দাগ স্লাইডার (CS → SA → RS → BS)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                val stages = listOf(
+                                    Triple("CS (১৮৮৮–১৯৪০)", "ক্যাডাস্ট্রাল সার্ভে (মূল ভিত্তি নকশা)", csAreaComp.toDoubleOrNull() ?: 0.0),
+                                    Triple("SA (১৯৫৬–১৯৬২)", "স্টেট অ্যাকুইজিশন ও জমিদারি পর্চা", saAreaComp.toDoubleOrNull() ?: 0.0),
+                                    Triple("RS (১৯৬৫–১৯৯০)", "রিভিশনাল সার্ভে (সর্বাপেক্ষা নির্ভুল নকশা)", rsAreaComp.toDoubleOrNull() ?: 0.0),
+                                    Triple("BS/সিটি (১৯৯০+)", "বাংলাদেশ ডিজিটাল ও হাল খতিয়ান", bsAreaComp.toDoubleOrNull() ?: 0.0)
+                                )
+                                val activeStageIdx = timeTravelStageIdx.roundToInt().coerceIn(0, 3)
+                                Slider(
+                                    value = timeTravelStageIdx,
+                                    onValueChange = { timeTravelStageIdx = it.roundToInt().toFloat() },
+                                    valueRange = 0f..3f,
+                                    steps = 2,
+                                    modifier = Modifier.fillMaxWidth().testTag("time_travel_dag_slider")
+                                )
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("CS", "SA", "RS", "BS").forEachIndexed { idx, tag ->
+                                        NeuPillChip(
+                                            text = tag,
+                                            selected = activeStageIdx == idx,
+                                            onClick = { timeTravelStageIdx = idx.toFloat() }
+                                        )
+                                    }
+                                }
+                                val (stageTitle, stageNote, stageArea) = stages[activeStageIdx]
+                                val csBase = (csAreaComp.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0001)
+                                val fieldVal = fieldAreaComp.toDoubleOrNull() ?: 0.0
+                                val diffVsCs = stageArea - csBase
+                                val diffVsCsPct = (diffVsCs / csBase) * 100.0
+                                Surface(
+                                    color = EmeraldPrimary.copy(alpha = 0.09f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("$stageTitle • নথিভুক্ত জমি: ${String.format(Locale.US, "%.3f শতক", stageArea)}", fontWeight = FontWeight.Bold, color = EmeraldPrimary)
+                                        Text(stageNote, style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            text = String.format(
+                                                Locale.US,
+                                                "CS তুলনায় পরিবর্তন: %+.3f শতক (%+.2f%%) | ফিল্ড পার্থক্য: %+.3f শতক",
+                                                diffVsCs, diffVsCsPct, fieldVal - stageArea
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -471,35 +534,63 @@ fun OldMouzaLabScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(
                                         onClick = {
-                                            val bmp = UniversalExportEngine.renderCadastralPrintBitmap(
-                                                title = "ডিজিটাল মৌজা প্রিন্ট",
-                                                paperSize = printPaper,
-                                                scaleLabel = printScale,
-                                                dagLabel = printDagLabel,
-                                                includeGrid = printGrid,
-                                                includeAreaLabels = true
-                                            )
-                                            val res = ExportStreamWriter.savePdfBitmap(context, bmp, "mouza_${printPaper}_${System.currentTimeMillis()}")
-                                            toast = "PDF সেভ হয়েছে: ${res.displayPath}"
+                                            scope.launch {
+                                                val res = withContext(Dispatchers.IO) {
+                                                    val bmp = UniversalExportEngine.renderCadastralPrintBitmap(
+                                                        title = "ডিজিটাল মৌজা প্রিন্ট",
+                                                        paperSize = printPaper,
+                                                        scaleLabel = printScale,
+                                                        dagLabel = printDagLabel,
+                                                        includeGrid = printGrid,
+                                                        includeAreaLabels = true
+                                                    )
+                                                    ExportStreamWriter.savePdfBitmap(context, bmp, "mouza_${printPaper}_${System.currentTimeMillis()}")
+                                                }
+                                                toast = "PDF সেভ হয়েছে: ${res.displayPath}"
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                         modifier = Modifier.weight(1f).testTag("export_mouza_print_pdf")
-                                    ) { Text("PDF সেভ ($printPaper)") }
+                                    ) { Text("PDF ($printPaper)", maxLines = 1) }
 
                                     OutlinedButton(
                                         onClick = {
-                                            val bmp = UniversalExportEngine.renderCadastralPrintBitmap(
-                                                title = "ডিজিটাল মৌজা প্রিন্ট",
-                                                paperSize = printPaper,
-                                                scaleLabel = printScale,
-                                                dagLabel = printDagLabel,
-                                                includeGrid = printGrid,
-                                                includeAreaLabels = true
-                                            )
-                                            UniversalExportEngine.printBitmapDocument(context, "Mouza_$printPaper", bmp)
+                                            scope.launch {
+                                                val res = withContext(Dispatchers.IO) {
+                                                    val bmp = UniversalExportEngine.renderCadastralPrintBitmap(
+                                                        title = "ডিজিটাল মৌজা প্রিন্ট",
+                                                        paperSize = printPaper,
+                                                        scaleLabel = printScale,
+                                                        dagLabel = printDagLabel,
+                                                        includeGrid = printGrid,
+                                                        includeAreaLabels = true
+                                                    )
+                                                    ExportStreamWriter.savePngBitmap(context, bmp, "mouza_${printPaper}_${System.currentTimeMillis()}")
+                                                }
+                                                toast = "PNG সেভ হয়েছে: ${res.displayPath}"
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("export_mouza_print_png")
+                                    ) { Text("PNG ($printPaper)", maxLines = 1) }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                val bmp = withContext(Dispatchers.IO) {
+                                                    UniversalExportEngine.renderCadastralPrintBitmap(
+                                                        title = "ডিজিটাল মৌজা প্রিন্ট",
+                                                        paperSize = printPaper,
+                                                        scaleLabel = printScale,
+                                                        dagLabel = printDagLabel,
+                                                        includeGrid = printGrid,
+                                                        includeAreaLabels = true
+                                                    )
+                                                }
+                                                UniversalExportEngine.printBitmapDocument(context, "Mouza_$printPaper", bmp)
+                                            }
                                         },
                                         modifier = Modifier.weight(1f).testTag("native_print_mouza_btn")
-                                    ) { Text("প্রিন্ট ডায়ালগ") }
+                                    ) { Text("প্রিন্ট", maxLines = 1) }
                                 }
                             }
                         }

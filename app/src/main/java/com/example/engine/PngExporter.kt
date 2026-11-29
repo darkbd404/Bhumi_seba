@@ -1566,6 +1566,216 @@ object PngExporter {
         saveBitmapToPictures(context, sheet, fileName)
     }
 
+    suspend fun exportMouzaDemarcation(
+        context: Context,
+        sourceBitmap: Bitmap,
+        plots: List<MouzaPlot>,
+        sqFeetPerGridPixel: Double,
+        khatianTitle: String,
+        docFile: File? = null,
+        isPdf: Boolean = true,
+        pageIndex: Int = 0,
+        pageWidthPts: Int = 1000,
+        pageHeightPts: Int = 1000,
+        scale: MouzaScale = MouzaScale.SCALE_16,
+        calibrationMultiplier: Double = 1.0,
+        mode: DemarcationExportMode = DemarcationExportMode.DUAL_SIDE_BY_SIDE,
+        asPdf: Boolean = false,
+        surveyorProfile: SurveyorProfile = SurveyorProfile()
+    ): ExportResult = withContext(Dispatchers.Default) {
+        val targetPlot = plots.firstOrNull() ?: error("কোনো প্লট সিলেক্ট করা হয়নি।")
+        val effectivePoly = targetPlot.effectivePolygon() ?: emptyList()
+        val pageFtW = (pageWidthPts / 72.0) * scale.feetPerInch * calibrationMultiplier
+        val pageFtH = (pageHeightPts / 72.0) * scale.feetPerInch * calibrationMultiplier
+
+        val analysis = DemarcationReportEngine.analyzeNormalizedPolygon(
+            polygonNorm = effectivePoly,
+            pageFtW = pageFtW,
+            pageFtH = pageFtH,
+            feetPerInch = scale.feetPerInch,
+            dagNumber = targetPlot.dagNumber.ifBlank { targetPlot.plotIndex.toString() },
+            khatianNumber = targetPlot.khatianNumber.ifBlank { khatianTitle },
+            ownerName = targetPlot.ownerName,
+            sourceName = if (isPdf) "Mouza PDF" else "Mouza Image"
+        )
+
+        val outBitmap = when (mode) {
+            DemarcationExportMode.DUAL_SIDE_BY_SIDE -> {
+                val cropBmp = buildMouzaSheetBitmap(
+                    context = context,
+                    sourceBitmap = sourceBitmap,
+                    plots = plots,
+                    sqFeetPerGridPixel = sqFeetPerGridPixel,
+                    khatianTitle = khatianTitle,
+                    docFile = docFile,
+                    isPdf = isPdf,
+                    pageIndex = pageIndex,
+                    pageWidthPts = pageWidthPts,
+                    pageHeightPts = pageHeightPts,
+                    scale = scale,
+                    calibrationMultiplier = calibrationMultiplier,
+                    selectedOnly = true,
+                    surveyorProfile = surveyorProfile
+                )
+                val dual = DemarcationReportEngine.buildDualSideBySideBitmap(
+                    context = context,
+                    mouzaCropBitmap = cropBmp,
+                    analysis = analysis,
+                    scale = scale,
+                    surveyorProfile = surveyorProfile
+                )
+                cropBmp.recycle()
+                dual
+            }
+            DemarcationExportMode.DEMARCATION_ONLY -> {
+                DemarcationReportEngine.buildCustomerDemarcationOnlyBitmap(
+                    context = context,
+                    analysis = analysis,
+                    scale = scale,
+                    surveyorProfile = surveyorProfile
+                )
+            }
+            DemarcationExportMode.MOUZA_REPORT -> {
+                DemarcationReportEngine.buildMozaReportBitmap(
+                    context = context,
+                    analysis = analysis,
+                    scale = scale,
+                    surveyorProfile = surveyorProfile
+                )
+            }
+            DemarcationExportMode.MOUZA_ONLY -> {
+                buildMouzaSheetBitmap(
+                    context = context,
+                    sourceBitmap = sourceBitmap,
+                    plots = plots,
+                    sqFeetPerGridPixel = sqFeetPerGridPixel,
+                    khatianTitle = khatianTitle,
+                    docFile = docFile,
+                    isPdf = isPdf,
+                    pageIndex = pageIndex,
+                    pageWidthPts = pageWidthPts,
+                    pageHeightPts = pageHeightPts,
+                    scale = scale,
+                    calibrationMultiplier = calibrationMultiplier,
+                    selectedOnly = true,
+                    surveyorProfile = surveyorProfile
+                )
+            }
+        }
+
+        val prefix = when (mode) {
+            DemarcationExportMode.DUAL_SIDE_BY_SIDE -> "Mouza_Demarcation_Dual"
+            DemarcationExportMode.DEMARCATION_ONLY -> "Customer_Demarcation_Naksha"
+            DemarcationExportMode.MOUZA_REPORT -> "Moza_Report"
+            DemarcationExportMode.MOUZA_ONLY -> "Mouza_Sheet"
+        }
+        val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "${prefix}_${analysis.dagNumber.ifBlank { "Plot" }}_$ts"
+        if (asPdf) {
+            saveSheetBitmapAsPdf(context, outBitmap, fileName)
+        } else {
+            saveBitmapToPictures(context, outBitmap, fileName)
+        }
+    }
+
+    suspend fun exportMapDemarcation(
+        context: Context,
+        pointsLatLon: List<Pair<Double, Double>>,
+        layer: MapLayerOption,
+        showLabelsOverlay: Boolean,
+        areaSqMeters: Double,
+        fallbackBitmap: Bitmap?,
+        fallbackCropRect: RectF?,
+        mouzaScale: MouzaScale = MouzaScale.SCALE_16,
+        dagNumber: String = "",
+        khatianNumber: String = "",
+        ownerName: String = "",
+        mode: DemarcationExportMode = DemarcationExportMode.DUAL_SIDE_BY_SIDE,
+        asPdf: Boolean = false,
+        surveyorProfile: SurveyorProfile = SurveyorProfile()
+    ): ExportResult = withContext(Dispatchers.Default) {
+        val analysis = DemarcationReportEngine.analyzeLatLonPolygon(
+            pointsLatLon = pointsLatLon,
+            feetPerInch = mouzaScale.feetPerInch,
+            dagNumber = dagNumber,
+            khatianNumber = khatianNumber,
+            ownerName = ownerName,
+            sourceName = "${layer.titleEn} Satellite"
+        )
+
+        val outBitmap = when (mode) {
+            DemarcationExportMode.DUAL_SIDE_BY_SIDE -> {
+                val satCrop = buildRealMapSheetBitmap(
+                    context = context,
+                    pointsLatLon = pointsLatLon,
+                    mode = "area",
+                    layer = layer,
+                    showLabelsOverlay = showLabelsOverlay,
+                    areaSqMeters = areaSqMeters,
+                    fallbackBitmap = fallbackBitmap,
+                    fallbackCropRect = fallbackCropRect,
+                    summaryHeader = "স্যাটেলাইট জমি ডিমার্কেশন",
+                    mouzaScale = mouzaScale,
+                    surveyorProfile = surveyorProfile
+                )
+                DemarcationReportEngine.buildDualSideBySideBitmap(
+                    context = context,
+                    mouzaCropBitmap = satCrop,
+                    analysis = analysis,
+                    scale = mouzaScale,
+                    surveyorProfile = surveyorProfile
+                ).also { satCrop.recycle() }
+            }
+            DemarcationExportMode.DEMARCATION_ONLY -> {
+                fallbackBitmap?.recycle()
+                DemarcationReportEngine.buildCustomerDemarcationOnlyBitmap(
+                    context = context,
+                    analysis = analysis,
+                    scale = mouzaScale,
+                    surveyorProfile = surveyorProfile
+                )
+            }
+            DemarcationExportMode.MOUZA_REPORT -> {
+                fallbackBitmap?.recycle()
+                DemarcationReportEngine.buildMozaReportBitmap(
+                    context = context,
+                    analysis = analysis,
+                    scale = mouzaScale,
+                    surveyorProfile = surveyorProfile
+                )
+            }
+            DemarcationExportMode.MOUZA_ONLY -> {
+                buildRealMapSheetBitmap(
+                    context = context,
+                    pointsLatLon = pointsLatLon,
+                    mode = "area",
+                    layer = layer,
+                    showLabelsOverlay = showLabelsOverlay,
+                    areaSqMeters = areaSqMeters,
+                    fallbackBitmap = fallbackBitmap,
+                    fallbackCropRect = fallbackCropRect,
+                    summaryHeader = "স্যাটেলাইট জমি পরিমাপ শিট",
+                    mouzaScale = mouzaScale,
+                    surveyorProfile = surveyorProfile
+                )
+            }
+        }
+
+        val prefix = when (mode) {
+            DemarcationExportMode.DUAL_SIDE_BY_SIDE -> "Satellite_Demarcation_Dual"
+            DemarcationExportMode.DEMARCATION_ONLY -> "Customer_Demarcation_Naksha"
+            DemarcationExportMode.MOUZA_REPORT -> "Satellite_Moza_Report"
+            DemarcationExportMode.MOUZA_ONLY -> "Satellite_Sheet"
+        }
+        val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "${prefix}_${dagNumber.ifBlank { "MapPlot" }}_$ts"
+        if (asPdf) {
+            saveSheetBitmapAsPdf(context, outBitmap, fileName)
+        } else {
+            saveBitmapToPictures(context, outBitmap, fileName)
+        }
+    }
+
     internal fun saveBitmapToPictures(
         context: Context?,
         bitmap: Bitmap,

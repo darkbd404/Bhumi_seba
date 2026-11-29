@@ -9,6 +9,8 @@ import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppPreferences
+import com.example.engine.DemarcationExportMode
+import com.example.engine.DemarcationReportEngine
 import com.example.engine.KmzDemarcationMetadata
 import com.example.engine.LandCalculators
 import com.example.engine.MouzaPdfEngine
@@ -18,6 +20,7 @@ import com.example.model.ImportedSpatialParcel
 import com.example.model.KhatianRecord
 import com.example.model.MapLayerOption
 import com.example.model.MapMeasureCategory
+import com.example.model.MeasuredPlotHandoff
 import com.example.model.MouzaScale
 import com.example.model.SavedMeasurementRecord
 import com.example.model.SavedProjectType
@@ -94,6 +97,10 @@ data class RealMapUiState(
     val roadSetbackResultFt: Double? = null,
     val pendingFlyToLatLon: Pair<Double, Double>? = null,
     val pendingSnapParcelPoints: List<Pair<Double, Double>>? = null,
+    val plotDagNumber: String = "",
+    val plotKhatianNumber: String = "",
+    val plotOwnerName: String = "",
+    val showDiagonals: Boolean = true,
     val statusMessage: String? = null
 )
 
@@ -506,6 +513,122 @@ class RealMapViewModel(application: Application) : AndroidViewModel(application)
         cropRectNormalized = cropRectNormalized
     )
 
+    fun setPlotMetadata(dag: String, khatian: String, owner: String) {
+        _uiState.update {
+            it.copy(
+                plotDagNumber = dag.trim(),
+                plotKhatianNumber = khatian.trim(),
+                plotOwnerName = owner.trim(),
+                statusMessage = "প্লটের পরিচিতি আপডেট: দাগ ${dag.ifBlank { "-" }} • খতিয়ান ${khatian.ifBlank { "-" }}"
+            )
+        }
+    }
+
+    fun toggleShowDiagonals() {
+        _uiState.update { it.copy(showDiagonals = !it.showDiagonals) }
+    }
+
+    fun exportDemarcationSheet(
+        pointsLatLon: List<Pair<Double, Double>>,
+        mode: DemarcationExportMode,
+        asPdf: Boolean,
+        fallbackBitmap: Bitmap?,
+        fallbackCropRect: RectF?
+    ) {
+        val state = _uiState.value
+        if (pointsLatLon.size < 3) {
+            _uiState.update { it.copy(statusMessage = "ডিমার্কেশন রপ্তানির আগে ম্যাপে অন্তত ৩টি পিন দিন।") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isExporting = true,
+                    statusMessage = if (asPdf) "${mode.labelBn} (PDF) তৈরি হচ্ছে..." else "${mode.labelBn} (PNG) তৈরি হচ্ছে..."
+                )
+            }
+            try {
+                val profile = prefs.surveyorProfileFlow.first()
+                val res = PngExporter.exportMapDemarcation(
+                    context = appContext,
+                    pointsLatLon = pointsLatLon,
+                    layer = state.selectedLayer,
+                    showLabelsOverlay = state.showLabelsOverlay,
+                    areaSqMeters = state.areaSqMeters,
+                    fallbackBitmap = fallbackBitmap,
+                    fallbackCropRect = fallbackCropRect,
+                    mouzaScale = state.selectedMouzaScale,
+                    dagNumber = state.plotDagNumber,
+                    khatianNumber = state.plotKhatianNumber,
+                    ownerName = state.plotOwnerName,
+                    mode = mode,
+                    asPdf = asPdf,
+                    surveyorProfile = profile
+                )
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        statusMessage = "রপ্তানি সম্পন্ন: ${res.displayPath}"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        statusMessage = "রপ্তানি ব্যর্থ: ${e.localizedMessage ?: "ত্রুটি"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun buildMeasuredPlotHandoff(pointsLatLon: List<Pair<Double, Double>>): MeasuredPlotHandoff? {
+        val state = _uiState.value
+        if (pointsLatLon.size < 3) return null
+        val analysis = DemarcationReportEngine.analyzeLatLonPolygon(
+            pointsLatLon = pointsLatLon,
+            feetPerInch = state.selectedMouzaScale.feetPerInch,
+            dagNumber = state.plotDagNumber,
+            khatianNumber = state.plotKhatianNumber,
+            ownerName = state.plotOwnerName,
+            sourceName = "${state.selectedLayer.titleEn} Satellite"
+        )
+        val armsText = analysis.edges.joinToString(", ") { "${it.displayLabel}: ${it.formattedFt}' (${String.format(Locale.US, "%.1f", it.lengthLinks)}L)" }
+        val diagText = analysis.diagonals.joinToString(", ") { "${it.displayLabel}: ${it.formattedFt}'" }
+        val angleText = analysis.cornerAngles.joinToString(", ") { "${it.displayLabel}: ${it.formattedDeg}" }
+        val curveText = if (analysis.curveStats.isCurvedBoundary) {
+            "বক্র দৈর্ঘ্য: ${String.format(Locale.US, "%.1f", analysis.curveStats.totalCurvedLengthFt)}' | জ্যা: ${String.format(Locale.US, "%.1f", analysis.curveStats.directChordFt)}' (অনুপাত ${String.format(Locale.US, "%.2f", analysis.curveStats.sinuosityRatio)})"
+        } else "সরল সীমানা"
+
+        val compass = if (analysis.edges.size >= 4) {
+            "উত্তর: ${analysis.edges[0].formattedFt}' • পূর্ব: ${analysis.edges[1].formattedFt}' • দক্ষিণ: ${analysis.edges[2].formattedFt}' • পশ্চিম: ${analysis.edges[3].formattedFt}'"
+        } else armsText
+
+        val centerLat = pointsLatLon.map { it.first }.average()
+        val centerLon = pointsLatLon.map { it.second }.average()
+        val coordStr = String.format(Locale.US, "%.5f°N, %.5f°E", centerLat, centerLon)
+
+        return MeasuredPlotHandoff(
+            dagNumber = analysis.dagNumber,
+            khatianNumber = analysis.khatianNumber,
+            ownerName = analysis.ownerName,
+            mouzaName = state.mouzaOverlayDocName.ifBlank { "স্যাটেলাইট প্রজেক্ট" },
+            areaDecimal = analysis.areaDecimal,
+            areaKatha = analysis.areaKatha,
+            areaBigha = analysis.areaBigha,
+            areaSqFeet = analysis.areaSqFt,
+            perimeterFeet = analysis.perimeterFt,
+            armsBreakdownText = armsText,
+            diagonalsBreakdownText = diagText,
+            cornerAnglesText = angleText,
+            curvedBoundaryText = curveText,
+            boundariesCompassText = compass,
+            coordinatesSummary = coordStr,
+            scaleLabel = "${state.selectedMouzaScale.labelBn} (${state.selectedMouzaScale.ratioLabel})",
+            sourceName = "${state.selectedLayer.titleEn} Satellite"
+        )
+    }
+
     fun openKhatianDocumentUri(uri: Uri) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingKhatian = true, statusMessage = "খতিয়ান আপলোড হচ্ছে...") }
@@ -529,7 +652,7 @@ class RealMapViewModel(application: Application) : AndroidViewModel(application)
                 }
                 activeKhatianFile = destFile
                 activeKhatianIsPdf = info.isPdf
-                val preview = MouzaPdfEngine.renderBaseDocument(appContext, destFile, info.isPdf, 0, ultraHd = true)
+                val fastPreview = MouzaPdfEngine.renderBaseDocument(appContext, destFile, info.isPdf, 0, ultraHd = false)
                 _uiState.update {
                     it.copy(
                         isLoadingKhatian = false,
@@ -537,9 +660,19 @@ class RealMapViewModel(application: Application) : AndroidViewModel(application)
                         khatianIsPdf = info.isPdf,
                         khatianPageCount = info.pageCount,
                         khatianCurrentPage = 0,
-                        khatianPreviewBitmap = preview.bitmap,
+                        khatianPreviewBitmap = fastPreview.bitmap,
                         statusMessage = "খতিয়ান আপলোড সম্পন্ন — দাগ নং যোগ করে ম্যাপে মাপুন"
                     )
+                }
+                val hdPreview = runCatching {
+                    MouzaPdfEngine.renderBaseDocument(appContext, destFile, info.isPdf, 0, ultraHd = true)
+                }.getOrNull()
+                if (hdPreview != null) {
+                    _uiState.update { st ->
+                        if (st.khatianCurrentPage == 0 && activeKhatianFile?.absolutePath == destFile.absolutePath) {
+                            st.copy(khatianPreviewBitmap = hdPreview.bitmap)
+                        } else st
+                    }
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -558,7 +691,7 @@ class RealMapViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingKhatian = true) }
             runCatching {
-                MouzaPdfEngine.renderBaseDocument(appContext, file, true, pageIndex, ultraHd = true)
+                MouzaPdfEngine.renderBaseDocument(appContext, file, true, pageIndex, ultraHd = false)
             }.onSuccess { rendered ->
                 _uiState.update {
                     it.copy(
@@ -566,6 +699,16 @@ class RealMapViewModel(application: Application) : AndroidViewModel(application)
                         khatianCurrentPage = pageIndex,
                         khatianPreviewBitmap = rendered.bitmap
                     )
+                }
+                val hd = runCatching {
+                    MouzaPdfEngine.renderBaseDocument(appContext, file, true, pageIndex, ultraHd = true)
+                }.getOrNull()
+                if (hd != null) {
+                    _uiState.update { st ->
+                        if (st.khatianCurrentPage == pageIndex && activeKhatianFile?.absolutePath == file.absolutePath) {
+                            st.copy(khatianPreviewBitmap = hd.bitmap)
+                        } else st
+                    }
                 }
             }.onFailure {
                 _uiState.update { it.copy(isLoadingKhatian = false) }

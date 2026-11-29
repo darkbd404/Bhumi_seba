@@ -104,6 +104,20 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Slider
+import com.example.model.CustomKhatianRoute
+import com.example.model.DeedStudioRoute
+import com.example.model.MouzaPdfRoute
+import com.example.model.PantographRoute
+import com.example.model.PaperEngineConfig
+import com.example.model.PaperPreset
+import com.example.model.UniversalArchiveExportRoute
 import kotlin.math.absoluteValue
 
 @Composable
@@ -131,6 +145,7 @@ fun HomeScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(HomeModuleCategory.ALL) }
     var showGlobalSettingsDialog by remember { mutableStateOf(false) }
+    var showQuickStartWizard by remember { mutableStateOf(false) }
 
     val allModules = remember { HomeModuleCatalog.allModules }
     val pinnedModules = remember(pinnedToolIds, allModules) {
@@ -332,6 +347,63 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // N05 §5.14: Quick Start 5-Step Guided Wizard Pill
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_quick_start_wizard_btn")
+                        .neuClickable(cornerRadius = 18.dp, elevation = 4.dp) {
+                            showQuickStartWizard = true
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(EmeraldPrimary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "দ্রুত শুরু গাইড",
+                                tint = EmeraldPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "৫-ধাপের দ্রুত কাজ গাইড (Quick Start Wizard)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "মৌজা ম্যাপ → প্যান্টোগ্রাফ → দলিল অটো-জেনারেট → খতিয়ান → রপ্তানি",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Text(
+                        text = "শুরু করুন",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldPrimary
+                    )
                 }
             }
 
@@ -599,6 +671,69 @@ fun HomeScreen(
             }
         )
     }
+
+    if (showQuickStartWizard) {
+        QuickStartWizardDialog(
+            onDismiss = { showQuickStartWizard = false },
+            onOpenStep = { route ->
+                showQuickStartWizard = false
+                onNavigateRoute(route)
+            }
+        )
+    }
+}
+
+@Composable
+private fun QuickStartWizardDialog(
+    onDismiss: () -> Unit,
+    onOpenStep: (Any) -> Unit
+) {
+    val steps = remember {
+        listOf(
+            Triple("১. মৌজা ম্যাপ ও PDF পরিমাপ", "PDF/ছবি আপলোড, স্কেল ক্যালিব্রেশন, অটো-ফিল ও PNG/PDF", MouzaPdfRoute()),
+            Triple("২. প্যান্টোগ্রাফ (CS ↔ RS/BS)", "দুটো ম্যাপ বা PDF বসিয়ে দাগ ওভারল্যাপ ও অমিল যাচাই", PantographRoute),
+            Triple("৩. দলিল অটো-জেনারেট", "খতিয়ান ও ম্যাপ থেকে ১০০৳ পুরাতন দলিল খসড়া ও রপ্তানি", DeedStudioRoute),
+            Triple("৪. কাস্টম খতিয়ান (১৬ আনা)", "দাগ-মালিক-হিস্যা ফর্ম পূরণ ও প্রাচীন কাগজে PNG/PDF", CustomKhatianRoute()),
+            Triple("৫. সর্বজনীন আর্কাইভ ও রপ্তানি", "সব নথি একসাথে তুলনা, PDF/PNG/DOCX/DXF/ZIP শেয়ার", UniversalArchiveExportRoute)
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("৫-ধাপের ডিজিটাল সার্ভে ওয়ার্কফ্লো", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "যে ধাপ থেকে কাজ শুরু করতে চান তা নির্বাচন করুন:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                steps.forEachIndexed { idx, (title, sub, route) ->
+                    Surface(
+                        color = EmeraldPrimary.copy(alpha = 0.09f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("wizard_step_${idx + 1}")
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onOpenStep(route) }
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = EmeraldPrimary)
+                            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("বন্ধ করুন") }
+        }
+    )
 }
 
 @Composable
@@ -610,10 +745,19 @@ private fun GlobalSurveySettingsDialog(
     var useBanglaDigits by remember(current) { mutableStateOf(current.useBanglaDigits) }
     var precision by remember(current) { mutableStateOf(current.decimalPrecision) }
     var defaultOldPaper by remember(current) { mutableStateOf(current.defaultOldPaper) }
+    var paperEngine by remember(current) { mutableStateOf(current.paperEngine) }
     var highErrPct by remember(current) { mutableStateOf(current.confidenceHighMaxErrPct.toString()) }
     var medErrPct by remember(current) { mutableStateOf(current.confidenceMedMaxErrPct.toString()) }
     var activePresetId by remember(current) { mutableStateOf(current.activeUnitPresetId) }
     var customPresets by remember(current) { mutableStateOf(current.customUnitPresets) }
+
+    val sealPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            paperEngine = paperEngine.copy(customSealUri = uri.toString())
+        }
+    }
 
     var newPresetName by remember { mutableStateOf("") }
     var newKathaSqFt by remember { mutableStateOf("720") }
@@ -621,7 +765,7 @@ private fun GlobalSurveySettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("গ্লোবাল সার্ভে ও একক সেটিংস", fontWeight = FontWeight.Bold) },
+        title = { Text("গ্লোবাল সার্ভে ও প্রাচীন কাগজ সেটিংস", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
@@ -642,8 +786,117 @@ private fun GlobalSurveySettingsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("সব কাগজ ডিফল্টে পুরাতন কাগজ লুকে", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = defaultOldPaper, onCheckedChange = { defaultOldPaper = it })
+                    Text("সব কাগজ ডিফল্টে পুরাতন/ছেঁড়া কাগজ লুকে", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = defaultOldPaper,
+                        onCheckedChange = {
+                            defaultOldPaper = it
+                            paperEngine = paperEngine.copy(enabled = it)
+                        },
+                        modifier = Modifier.testTag("settings_old_paper_switch")
+                    )
+                }
+
+                // N04 Torn & Antique Paper Controls
+                if (defaultOldPaper) {
+                    Text("প্রাচীন কাগজ প্রিসেট (N04):", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PaperPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = paperEngine.preset == preset,
+                                onClick = {
+                                    paperEngine = paperEngine.copy(
+                                        preset = preset,
+                                        enabled = preset != PaperPreset.CLEAN_WHITE
+                                    )
+                                },
+                                label = { Text(preset.labelBn, maxLines = 1) },
+                                modifier = Modifier.testTag("paper_preset_${preset.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    Text("ছেঁড়া কিনারা (Tear): ${(paperEngine.tearIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    Slider(
+                        value = paperEngine.tearIntensity,
+                        onValueChange = { paperEngine = paperEngine.copy(tearIntensity = it) }
+                    )
+                    Text("ভাঁজ দাগ (Fold Crease): ${(paperEngine.foldIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    Slider(
+                        value = paperEngine.foldIntensity,
+                        onValueChange = { paperEngine = paperEngine.copy(foldIntensity = it) }
+                    )
+                    Text("পুরাতন ছাপ ও দাগ (Stains): ${(paperEngine.stainIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    Slider(
+                        value = paperEngine.stainIntensity,
+                        onValueChange = { paperEngine = paperEngine.copy(stainIntensity = it) }
+                    )
+                    Text("কালি ঝাপসা ভাব (Ink Aging): ${(paperEngine.inkAgingIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    Slider(
+                        value = paperEngine.inkAgingIntensity,
+                        onValueChange = { paperEngine = paperEngine.copy(inkAgingIntensity = it) }
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("লেখা স্পষ্ট রাখুন (Readability Guard)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = paperEngine.readabilityGuard,
+                            onCheckedChange = { paperEngine = paperEngine.copy(readabilityGuard = it) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("রপ্তানিতে পরিষ্কার সাদা কপিও সাথে সেভ করুন", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = paperEngine.saveCleanCopyAlongside,
+                            onCheckedChange = { paperEngine = paperEngine.copy(saveCleanCopyAlongside = it) }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                paperEngine = paperEngine.copy(seed = ((System.currentTimeMillis() % 8999) + 1000).toInt())
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("নতুন রূপ (${paperEngine.seed})", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                sealPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.weight(1f).testTag("settings_pick_seal_btn")
+                        ) {
+                            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (paperEngine.customSealUri != null) "সিল পরিবর্তন" else "ব্যক্তিগত সিল", maxLines = 1)
+                        }
+                    }
+                    if (!paperEngine.customSealUri.isNullOrBlank()) {
+                        TextButton(
+                            onClick = { paperEngine = paperEngine.copy(customSealUri = null) }
+                        ) { Text("ব্যক্তিগত সিল মুছুন") }
+                    }
                 }
 
                 Text("দশমিক ঘর (Precision):", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -744,6 +997,7 @@ private fun GlobalSurveySettingsDialog(
                             useBanglaDigits = useBanglaDigits,
                             decimalPrecision = precision,
                             defaultOldPaper = defaultOldPaper,
+                            paperEngine = paperEngine.copy(enabled = defaultOldPaper),
                             confidenceHighMaxErrPct = highErrPct.toDoubleOrNull()?.coerceIn(0.1, 10.0) ?: 1.5,
                             confidenceMedMaxErrPct = medErrPct.toDoubleOrNull()?.coerceIn(0.5, 25.0) ?: 4.0,
                             activeUnitPresetId = activePresetId,

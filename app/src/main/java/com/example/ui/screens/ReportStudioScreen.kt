@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,9 @@ import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.TealSecondary
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 @Composable
@@ -68,6 +72,7 @@ fun ReportStudioScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember(context) { WorkstationRepository.getInstance(context) }
 
     var cfg by remember {
@@ -245,9 +250,12 @@ fun ReportStudioScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    val bmp = DocumentAndReportEngine.renderSurveyReportBitmap(cfg, surveyorProfile)
-                                    val res = ExportStreamWriter.savePngBitmap(context, bmp, "Report_${cfg.pageSize}_${System.currentTimeMillis()}")
-                                    toast = "রিপোর্ট PNG সেভ: ${res.displayPath}"
+                                    val cfgCopy = cfg
+                                    scope.launch(Dispatchers.IO) {
+                                        val bmp = DocumentAndReportEngine.renderSurveyReportBitmap(cfgCopy, surveyorProfile)
+                                        val res = ExportStreamWriter.savePngBitmap(context, bmp, "Report_${cfgCopy.pageSize}_${System.currentTimeMillis()}")
+                                        withContext(Dispatchers.Main) { toast = "রিপোর্ট PNG সেভ: ${res.displayPath}" }
+                                    }
                                 },
                                 modifier = Modifier.weight(1f).testTag("export_report_png")
                             ) {
@@ -257,9 +265,12 @@ fun ReportStudioScreen(
                             }
                             Button(
                                 onClick = {
-                                    val bmp = DocumentAndReportEngine.renderSurveyReportBitmap(cfg, surveyorProfile)
-                                    val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Report_${cfg.pageSize}_${System.currentTimeMillis()}")
-                                    toast = "রিপোর্ট PDF সেভ: ${res.displayPath}"
+                                    val cfgCopy = cfg
+                                    scope.launch(Dispatchers.IO) {
+                                        val bmp = DocumentAndReportEngine.renderSurveyReportBitmap(cfgCopy, surveyorProfile)
+                                        val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Report_${cfgCopy.pageSize}_${System.currentTimeMillis()}")
+                                        withContext(Dispatchers.Main) { toast = "রিপোর্ট PDF সেভ: ${res.displayPath}" }
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                 modifier = Modifier.weight(1f).testTag("export_report_pdf")

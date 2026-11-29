@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.engine.DagPolygonInput
+import com.example.engine.MouzaPdfEngine
 import com.example.engine.PantographEngine
 import com.example.model.CadastralSurveyStage
 import com.example.model.ControlPointPair
@@ -83,8 +84,10 @@ import com.example.ui.components.NeuPillChip
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -153,11 +156,82 @@ fun PantographScreen(
     }
     val overlayPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it)?.asImageBitmap()
+            scope.launch {
+                val decoded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use {
+                            BitmapFactory.decodeStream(it)?.asImageBitmap()
+                        }
+                    }.getOrNull()
                 }
-            }.getOrNull()?.let { overlayBitmap = it }
+                if (decoded != null) overlayBitmap = decoded
+            }
+        }
+    }
+    val baseDocLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val mime = context.contentResolver.getType(uri)
+                        val doc = MouzaPdfEngine.copyDocumentToCache(
+                            context = context,
+                            uri = uri,
+                            fileName = "panto_base_${System.currentTimeMillis()}",
+                            mimeType = mime,
+                            storageDirName = "panto_docs",
+                            cachePrefix = "panto_base_"
+                        )
+                        MouzaPdfEngine.renderBaseDocument(
+                            context = context,
+                            docFile = doc.tempFile,
+                            isPdf = doc.isPdf,
+                            pageIndex = 0,
+                            ultraHd = false,
+                            renderDpi = 150
+                        ).bitmap.asImageBitmap()
+                    }.getOrNull()
+                }
+                if (loaded != null) {
+                    baseBitmap = loaded
+                    toast = "বেস ম্যাপ (PDF/ছবি) লোড হয়েছে"
+                } else {
+                    toast = "বেস ফাইল লোড করা যায়নি"
+                }
+            }
+        }
+    }
+    val overlayDocLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val mime = context.contentResolver.getType(uri)
+                        val doc = MouzaPdfEngine.copyDocumentToCache(
+                            context = context,
+                            uri = uri,
+                            fileName = "panto_overlay_${System.currentTimeMillis()}",
+                            mimeType = mime,
+                            storageDirName = "panto_docs",
+                            cachePrefix = "panto_overlay_"
+                        )
+                        MouzaPdfEngine.renderBaseDocument(
+                            context = context,
+                            docFile = doc.tempFile,
+                            isPdf = doc.isPdf,
+                            pageIndex = 0,
+                            ultraHd = false,
+                            renderDpi = 150
+                        ).bitmap.asImageBitmap()
+                    }.getOrNull()
+                }
+                if (loaded != null) {
+                    overlayBitmap = loaded
+                    toast = "ওভারলে ম্যাপ (PDF/ছবি) লোড হয়েছে"
+                } else {
+                    toast = "ওভারলে ফাইল লোড করা যায়নি"
+                }
+            }
         }
     }
 
@@ -319,13 +393,31 @@ fun PantographScreen(
                                     basePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
                                 modifier = Modifier.weight(1f).testTag("panto_pick_base")
-                            ) { Text("বেস ম্যাপ (${baseStage.name})", maxLines = 1) }
+                            ) { Text("বেস ছবি (${baseStage.name})", maxLines = 1) }
                             OutlinedButton(
                                 onClick = {
                                     overlayPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
                                 modifier = Modifier.weight(1f).testTag("panto_pick_overlay")
-                            ) { Text("ওভারলে (${overlayStage.name})", maxLines = 1) }
+                            ) { Text("ওভারলে ছবি (${overlayStage.name})", maxLines = 1) }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { baseDocLauncher.launch(arrayOf("application/pdf", "image/*")) },
+                                modifier = Modifier.weight(1f).testTag("panto_pick_base_pdf")
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("বেস PDF/ফাইল", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { overlayDocLauncher.launch(arrayOf("application/pdf", "image/*")) },
+                                modifier = Modifier.weight(1f).testTag("panto_pick_overlay_pdf")
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("ওভারলে PDF/ফাইল", maxLines = 1)
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -621,15 +713,17 @@ fun PantographScreen(
                             Button(
                                 onClick = {
                                     scope.launch {
-                                        val pdf = PantographEngine.exportPantographVintageReportPdf(
-                                            context = context,
-                                            summary = transformReport,
-                                            scaleResult = scaleResult,
-                                            overlapRows = overlapRows,
-                                            oldDags = oldDags,
-                                            newDags = newDags,
-                                            overlayToBase = solvedModel.forwardTransform
-                                        )
+                                        val pdf = withContext(Dispatchers.IO) {
+                                            PantographEngine.exportPantographVintageReportPdf(
+                                                context = context,
+                                                summary = transformReport,
+                                                scaleResult = scaleResult,
+                                                overlapRows = overlapRows,
+                                                oldDags = oldDags,
+                                                newDags = newDags,
+                                                overlayToBase = solvedModel.forwardTransform
+                                            )
+                                        }
                                         toast = "পুরাতন কাগজে প্যান্টোগ্রাফ রিপোর্ট সেভ: ${pdf.name}"
                                     }
                                 },

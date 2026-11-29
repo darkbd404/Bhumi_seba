@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,9 @@ import com.example.ui.components.NeuPillChip
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 
@@ -52,6 +56,7 @@ fun AreaInvestigationScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember(context) { ExpansionRepository.getInstance(context) }
 
     var tab by remember { mutableIntStateOf(0) }
@@ -301,15 +306,31 @@ fun AreaInvestigationScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = EmeraldPrimary
                                 )
-                                OutlinedButton(
-                                    onClick = {
-                                        val body = "$reconcileText\n$usableText\nপ্রতি ভাগের মুখ: ${String.format(Locale.US, "%.2f ft", eachF)}\nবাণিজ্যিক প্রাক্কলন: ৳${String.format(Locale.US, "%,.0f", cVal)}"
-                                        val bmp = UniversalExportEngine.renderDocumentReportBitmap("ক্ষেত্রফল তদন্ত প্রতিবেদন", "F01-F09 Area Investigation", body)
-                                        val res = ExportStreamWriter.savePdfBitmap(context, bmp, "area_investigation_${System.currentTimeMillis()}")
-                                        toast = "PDF সংরক্ষিত: ${res.displayPath}"
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("তদন্ত প্রতিবেদন PDF সেভ করুন") }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = {
+                                            val body = "$reconcileText\n$usableText\nপ্রতি ভাগের মুখ: ${String.format(Locale.US, "%.2f ft", eachF)}\nবাণিজ্যিক প্রাক্কলন: ৳${String.format(Locale.US, "%,.0f", cVal)}"
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap("ক্ষেত্রফল তদন্ত প্রতিবেদন", "F01-F09 Area Investigation", body)
+                                                val res = ExportStreamWriter.savePdfBitmap(context, bmp, "area_investigation_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "PDF সংরক্ষিত: ${res.displayPath}" }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("তদন্ত PDF সেভ") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val body = "$reconcileText\n$usableText\nপ্রতি ভাগের মুখ: ${String.format(Locale.US, "%.2f ft", eachF)}\nবাণিজ্যিক প্রাক্কলন: ৳${String.format(Locale.US, "%,.0f", cVal)}"
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap("ক্ষেত্রফল তদন্ত প্রতিবেদন", "F01-F09 Area Investigation", body)
+                                                val res = ExportStreamWriter.savePngBitmap(context, bmp, "area_investigation_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "PNG সংরক্ষিত: ${res.displayPath}" }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("PNG সেভ") }
+                                }
                             }
                         }
                     }

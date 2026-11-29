@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,9 @@ import com.example.ui.components.VintageStampPaperCard
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -56,6 +60,7 @@ fun DeedLabProScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember(context) { ExpansionRepository.getInstance(context) }
     val snap by repo.snapshot.collectAsStateWithLifecycle()
 
@@ -183,38 +188,70 @@ fun DeedLabProScreen(
                                     )
                                 }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(
                                         onClick = {
-                                            val docxBytes = DocumentAndReportEngine.buildDocxBytes(deedTitle, fullDeedDraft)
-                                            val res = DocumentAndReportEngine.saveBinaryDocument(
-                                                context,
-                                                "deed_pro_${System.currentTimeMillis()}.docx",
-                                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                                docxBytes
-                                            )
-                                            toast = "DOCX সংরক্ষিত: ${res.displayPath}"
+                                            val titleCopy = deedTitle
+                                            scope.launch(Dispatchers.IO) {
+                                                val docxBytes = DocumentAndReportEngine.buildDocxBytes(titleCopy, fullDeedDraft)
+                                                val res = DocumentAndReportEngine.saveBinaryDocument(
+                                                    context,
+                                                    "deed_pro_${System.currentTimeMillis()}.docx",
+                                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                    docxBytes
+                                                )
+                                                withContext(Dispatchers.Main) {
+                                                    toast = "DOCX সংরক্ষিত: ${res.displayPath}"
+                                                }
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                         modifier = Modifier.weight(1f).testTag("export_deed_pro_docx_btn")
-                                    ) { Text("DOCX") }
+                                    ) { Text("DOCX", maxLines = 1) }
 
                                     OutlinedButton(
                                         onClick = {
-                                            val bmp = UniversalExportEngine.renderDocumentReportBitmap(
-                                                title = deedTitle,
-                                                subtitle = mouzaSchedule,
-                                                bodyText = fullDeedDraft,
-                                                disclaimer = DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_BN,
-                                                useVintagePaper = true
-                                            )
-                                            val copy = bmp.copy(Bitmap.Config.ARGB_8888, false)
-                                            val res = ExportStreamWriter.savePdfBitmap(context, bmp, "deed_pro_${System.currentTimeMillis()}")
-                                            UniversalExportEngine.printBitmapDocument(context, "DeedPro", copy)
-                                            toast = "PDF সংরক্ষিত ও প্রিন্ট প্রস্তুত: ${res.displayPath}"
+                                            val titleCopy = deedTitle
+                                            val mouzaCopy = mouzaSchedule
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap(
+                                                    title = titleCopy,
+                                                    subtitle = mouzaCopy,
+                                                    bodyText = fullDeedDraft,
+                                                    disclaimer = DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_BN,
+                                                    useVintagePaper = true
+                                                )
+                                                val res = ExportStreamWriter.savePngBitmap(context, bmp, "deed_pro_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) {
+                                                    toast = "PNG সংরক্ষিত: ${res.displayPath}"
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("export_deed_pro_png_btn")
+                                    ) { Text("PNG", maxLines = 1) }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            val titleCopy = deedTitle
+                                            val mouzaCopy = mouzaSchedule
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap(
+                                                    title = titleCopy,
+                                                    subtitle = mouzaCopy,
+                                                    bodyText = fullDeedDraft,
+                                                    disclaimer = DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_BN,
+                                                    useVintagePaper = true
+                                                )
+                                                val copy = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                                                val res = ExportStreamWriter.savePdfBitmap(context, bmp, "deed_pro_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) {
+                                                    UniversalExportEngine.printBitmapDocument(context, "DeedPro", copy)
+                                                    toast = "PDF সংরক্ষিত ও প্রিন্ট প্রস্তুত: ${res.displayPath}"
+                                                }
+                                            }
                                         },
                                         modifier = Modifier.weight(1f).testTag("export_deed_pro_pdf_btn")
-                                    ) { Text("PDF ও প্রিন্ট") }
+                                    ) { Text("PDF ও প্রিন্ট", maxLines = 1) }
                                 }
                             }
                         }

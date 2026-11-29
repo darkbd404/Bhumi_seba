@@ -1,13 +1,25 @@
 package com.example.ui.components
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.net.Uri
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +28,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,19 +39,29 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.PaperEngineConfig
+import com.example.model.PaperPreset
+import java.lang.ref.WeakReference
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 
 /**
- * Shared Vintage Aged Stamp-Paper / Antique Parchment Renderer (Canvas + Compose).
- * Used for Custom Deeds, Agreements, Contracts, Land Schedules, Historical Deed Reproductions,
- * and Custom Khatians both on-screen and inside PNG/PDF exports.
+ * Shared Vintage Aged / Torn Stamp-Paper & Antique Parchment Renderer (Canvas + Compose).
+ * Implements N04 Torn & Antique Document Engine across Deeds, Khatians, Schedules,
+ * Historical Recreations, Reports, and Custom Records.
  */
 object VintagePaperRenderer {
     const val PARCHMENT_TOP = 0xFFF7EBD0.toInt()
@@ -51,6 +72,65 @@ object VintagePaperRenderer {
     const val INK_BORDER_BROWN = 0xFF6B4C25.toInt()
     const val INK_RED_SEAL = 0xFF9C251C.toInt()
 
+    const val N04_NON_OFFICIAL_DISCLAIMER_BN =
+        "ব্যক্তিগত ব্যবহারের কপি — সরকারি রেজিস্টার/রেকর্ড নয়; নিবন্ধিত দলিল/সরকারি পর্চাই আইনত গ্রাহ্য"
+
+    @Volatile
+    private var appContextRef: WeakReference<Context>? = null
+
+    @Volatile
+    var defaultConfig: PaperEngineConfig = PaperEngineConfig()
+
+    private val drawableCache = HashMap<Int, Bitmap>()
+
+    fun init(context: Context) {
+        appContextRef = WeakReference(context.applicationContext)
+    }
+
+    fun inkColorFor(config: PaperEngineConfig = defaultConfig, heading: Boolean = false): Int {
+        if (!config.enabled || config.preset == PaperPreset.CLEAN_WHITE) {
+            return if (heading) 0xFF0F5B48.toInt() else 0xFF1A2220.toInt()
+        }
+        val aging = config.inkAgingIntensity.coerceIn(0f, 1f)
+        return if (heading) {
+            if (config.preset == PaperPreset.BURNT_DARK_ARCHIVE || config.preset == PaperPreset.CS_SA_LEDGER) {
+                0xFF2E1E0F.toInt()
+            } else {
+                INK_STAMP_GREEN
+            }
+        } else {
+            val alpha = (242 - (aging * 42).toInt()).coerceIn(185, 250)
+            AndroidColor.argb(alpha, 43, 28, 16)
+        }
+    }
+
+    private fun loadBundledPaperBitmap(context: Context?, resId: Int): Bitmap? {
+        if (context == null) return null
+        synchronized(drawableCache) {
+            drawableCache[resId]?.takeIf { !it.isRecycled }?.let { return it }
+            val bmp = runCatching {
+                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                BitmapFactory.decodeResource(context.resources, resId, opts)
+            }.getOrNull()
+            if (bmp != null) drawableCache[resId] = bmp
+            return bmp
+        }
+    }
+
+    private fun decodeCustomSealBitmap(context: Context?, uriStr: String?): Bitmap? {
+        if (context == null || uriStr.isNullOrBlank()) return null
+        return runCatching {
+            val uri = Uri.parse(uriStr)
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inSampleSize = 2
+                }
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
+        }.getOrNull()
+    }
+
     fun drawAgedStampPaperBackground(
         canvas: AndroidCanvas,
         w: Int,
@@ -58,65 +138,302 @@ object VintagePaperRenderer {
         headerLabelBn: String = "বাংলাদেশ নন-জুডিশিয়াল স্ট্যাম্প / প্রাচীন দলিল কাগজ শৈলী",
         stampValueLabel: String = "১০০ টাকা (নমুনা)",
         serialTag: String = "নং- BD-REF-2026",
-        showStampCrest: Boolean = true
+        showStampCrest: Boolean = true,
+        config: PaperEngineConfig = defaultConfig,
+        context: Context? = appContextRef?.get(),
+        showLegalDisclaimer: Boolean = false
     ): Float {
-        // 1. Warm aged parchment vertical gradient
+        if (!config.enabled || config.preset == PaperPreset.CLEAN_WHITE) {
+            canvas.drawColor(AndroidColor.WHITE)
+            val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF0F6B54.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+            }
+            canvas.drawRect(24f, 24f, w - 24f, h - 24f, border)
+            val hdr = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF0F6B54.toInt()
+                textSize = 26f
+                isFakeBoldText = true
+                textAlign = Paint.Align.CENTER
+            }
+            val startY = if (showStampCrest) {
+                canvas.drawText(headerLabelBn, w / 2f, 76f, hdr)
+                canvas.drawText(
+                    "$stampValueLabel • $serialTag",
+                    w / 2f,
+                    110f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xFF455A64.toInt()
+                        textSize = 18f
+                        textAlign = Paint.Align.CENTER
+                    }
+                )
+                136f
+            } else {
+                54f
+            }
+            if (showLegalDisclaimer) {
+                drawBottomLegalFooter(canvas, w, h, config)
+            }
+            return startY
+        }
+
+        // 1. Warm aged parchment vertical gradient (guarantees R >= G > B across interior canvas)
+        val (topCol, midCol, botCol) = when (config.preset) {
+            PaperPreset.BURNT_DARK_ARCHIVE -> Triple(0xFFEBD3A3.toInt(), 0xFFD9B87E.toInt(), 0xFFC59E63.toInt())
+            PaperPreset.CS_SA_LEDGER -> Triple(0xFFF3E2BB.toInt(), 0xFFE9D2A2.toInt(), 0xFFDBBE88.toInt())
+            PaperPreset.BRITISH_PAK_DEED -> Triple(0xFFF6E7C4.toInt(), 0xFFECD5A6.toInt(), 0xFFDEC18B.toInt())
+            else -> Triple(PARCHMENT_TOP, PARCHMENT_MID, PARCHMENT_BOTTOM)
+        }
         val bgPaint = Paint().apply {
             shader = LinearGradient(
                 0f, 0f, w.toFloat(), h.toFloat(),
-                intArrayOf(PARCHMENT_TOP, PARCHMENT_MID, PARCHMENT_BOTTOM),
+                intArrayOf(topCol, midCol, botCol),
                 floatArrayOf(0f, 0.52f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-        // 2. Deterministic paper fiber specks & soft aging tea-spots
+        // 2. Composite bundled authentic torn paper artwork (leaving interior readability crisp)
+        val baseResId = when (config.preset) {
+            PaperPreset.TORN_KHATIAN_FORM -> R.drawable.bg_old_torn_khatian_paper
+            else -> R.drawable.bg_old_torn_paper
+        }
+        val paperBmp = loadBundledPaperBitmap(context, baseResId)
+        if (paperBmp != null) {
+            val alpha = if (config.readabilityGuard) {
+                (155 + (config.tearIntensity * 65)).toInt().coerceIn(140, 225)
+            } else {
+                (190 + (config.tearIntensity * 60)).toInt().coerceIn(170, 250)
+            }
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                this.alpha = alpha
+                if (config.preset == PaperPreset.BURNT_DARK_ARCHIVE || config.preset == PaperPreset.CS_SA_LEDGER) {
+                    val darken = ColorMatrix().apply { setScale(0.92f, 0.87f, 0.78f, 1f) }
+                    colorFilter = ColorMatrixColorFilter(darken)
+                }
+            }
+            val inset = (w * 0.008f) * config.tearIntensity
+            canvas.drawBitmap(
+                paperBmp,
+                Rect(0, 0, paperBmp.width, paperBmp.height),
+                RectF(inset, inset, w - inset, h - inset),
+                bmpPaint
+            )
+        }
+
+        // 3. Deterministic procedural paper fibers, foxing/tea stains, fold creases & pinholes
+        var s = (config.seed.toLong() * 2654435761L) xor (w * 31L + h * 17L)
+        fun nextRand(): Float {
+            s = (s * 1103515245L + 12345L) and 0x7fffffffL
+            return (s % 10000L) / 10000f
+        }
+
+        // Tea/foxing spots (readabilityGuard reduces interior opacity)
+        val stainAlphaBase = if (config.readabilityGuard) 24 else 42
+        val stainCount = (28 + (config.stainIntensity * 42).toInt()).coerceIn(10, 80)
+        for (i in 0 until stainCount) {
+            val fx = nextRand() * w
+            val fy = nextRand() * h
+            val isEdgeZone = fx < w * 0.14f || fx > w * 0.86f || fy < h * 0.14f || fy > h * 0.86f
+            val r = (10f + nextRand() * 44f) * (0.5f + config.stainIntensity * 0.8f)
+            val a = ((if (isEdgeZone) stainAlphaBase + 14 else stainAlphaBase / 2) * config.stainIntensity)
+                .toInt().coerceIn(4, 56)
+            val stainP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    fx, fy, r,
+                    intArrayOf(AndroidColor.argb(a, 118, 74, 28), AndroidColor.argb(0, 118, 74, 28)),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawCircle(fx, fy, r, stainP)
+        }
+
+        // Fine grain specks
         val fiberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = AndroidColor.argb(18, 122, 86, 40)
+            color = AndroidColor.argb(18, 110, 74, 34)
             style = Paint.Style.FILL
         }
-        var seed = 1337L
-        for (i in 0 until 260) {
-            seed = (seed * 1103515245L + 12345L) and 0x7fffffffL
-            val fx = ((seed % 1000) / 1000f) * w
-            seed = (seed * 1103515245L + 12345L) and 0x7fffffffL
-            val fy = ((seed % 1000) / 1000f) * h
-            val r = 1.2f + (i % 5) * 0.85f
-            canvas.drawCircle(fx, fy, r, fiberPaint)
+        for (i in 0 until 240) {
+            val fx = nextRand() * w
+            val fy = nextRand() * h
+            canvas.drawCircle(fx, fy, 1.0f + (i % 4) * 0.7f, fiberPaint)
         }
-        // Subtle aged vignette along edges
-        val edgeShadow = Paint().apply {
-            color = AndroidColor.argb(24, 107, 76, 37)
-            style = Paint.Style.STROKE
-            strokeWidth = 34f
-        }
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), edgeShadow)
 
-        // Subtle horizontal traditional fold-crease line at midpoint
-        val creasePaint = Paint().apply {
-            color = AndroidColor.argb(26, 92, 62, 28)
-            strokeWidth = 3f
+        // Traditional 3-fold / quarter-fold crease lines + slight shadow
+        if (config.foldIntensity > 0.05f) {
+            val foldAlpha = (14 + config.foldIntensity * 34).toInt().coerceIn(8, 52)
+            val creaseShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.argb(foldAlpha, 84, 54, 22)
+                strokeWidth = 3.2f
+            }
+            val creaseHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.argb((foldAlpha * 0.75f).toInt(), 255, 248, 226)
+                strokeWidth = 1.6f
+            }
+            listOf(0.34f, 0.67f, 0.5f).forEachIndexed { idx, ratio ->
+                if (idx == 2 && config.foldIntensity < 0.45f) return@forEachIndexed
+                val fy = h * ratio
+                canvas.drawLine(24f, fy, w - 24f, fy + (nextRand() - 0.5f) * 6f, creaseShadow)
+                canvas.drawLine(24f, fy + 2.5f, w - 24f, fy + 2.5f, creaseHighlight)
+            }
+            if (config.foldIntensity > 0.55f) {
+                val vx = w * 0.5f
+                canvas.drawLine(vx, 32f, vx + (nextRand() - 0.5f) * 6f, h - 32f, creaseShadow)
+            }
         }
-        canvas.drawLine(28f, h * 0.5f, w - 28f, h * 0.5f, creasePaint)
 
-        // 3. Double antique ornamental deed border
+        // Moth/pinhole tiny archival dots near margins
+        if (config.pinholeIntensity > 0.08f) {
+            val holeCount = (4 + config.pinholeIntensity * 12).toInt()
+            val holeRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.argb(72, 96, 62, 24) }
+            val holeCore = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.argb(55, 48, 30, 14) }
+            for (i in 0 until holeCount) {
+                val onLeft = i % 2 == 0
+                val hx = if (onLeft) (18f + nextRand() * (w * 0.09f)) else (w - 18f - nextRand() * (w * 0.09f))
+                val hy = 40f + nextRand() * (h - 90f)
+                val hr = 2.2f + nextRand() * 3.5f
+                canvas.drawCircle(hx, hy, hr + 1.4f, holeRing)
+                canvas.drawCircle(hx, hy, hr, holeCore)
+            }
+        }
+
+        // Subtle burnt/aged vignette border
+        if (config.vignetteIntensity > 0.05f) {
+            val vigAlpha = (14 + config.vignetteIntensity * 34).toInt().coerceIn(8, 52)
+            val vigWidth = 28f + config.vignetteIntensity * 28f
+            val edgeShadow = Paint().apply {
+                color = AndroidColor.argb(vigAlpha, 88, 56, 22)
+                style = Paint.Style.STROKE
+                strokeWidth = vigWidth
+            }
+            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), edgeShadow)
+        }
+
+        // Irregular ragged outer tear notches along perimeter edges
+        if (config.tearIntensity > 0.1f) {
+            val notchCount = (18 + config.tearIntensity * 24).toInt()
+            val frayColor = AndroidColor.argb((75 + config.tearIntensity * 85).toInt().coerceAtMost(180), 92, 62, 26)
+            val frayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = frayColor
+                style = Paint.Style.STROKE
+                strokeWidth = 2.2f
+            }
+            val notchDepth = 4f + config.tearIntensity * 10f
+            for (i in 0 until notchCount) {
+                val side = i % 4
+                val d = 3f + nextRand() * notchDepth
+                val path = Path()
+                when (side) {
+                    0 -> {
+                        val px = 40f + nextRand() * (w - 80f)
+                        path.moveTo(px - 8f, 0f); path.lineTo(px, d); path.lineTo(px + 9f, 0f)
+                    }
+                    1 -> {
+                        val px = 40f + nextRand() * (w - 80f)
+                        path.moveTo(px - 8f, h.toFloat()); path.lineTo(px, h - d); path.lineTo(px + 9f, h.toFloat())
+                    }
+                    2 -> {
+                        val py = 40f + nextRand() * (h - 80f)
+                        path.moveTo(0f, py - 8f); path.lineTo(d, py); path.lineTo(0f, py + 9f)
+                    }
+                    else -> {
+                        val py = 40f + nextRand() * (h - 80f)
+                        path.moveTo(w.toFloat(), py - 8f); path.lineTo(w - d, py); path.lineTo(w.toFloat(), py + 9f)
+                    }
+                }
+                canvas.drawPath(path, frayPaint)
+            }
+        }
+
+        // Ornamental double antique borders (inset safely inside readability margin)
+        val marginInset = if (config.readabilityGuard) 28f else 22f
         val outerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = INK_BORDER_BROWN
             style = Paint.Style.STROKE
-            strokeWidth = 5f
+            strokeWidth = 4.5f
         }
         val innerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = INK_STAMP_GREEN
             style = Paint.Style.STROKE
-            strokeWidth = 2f
+            strokeWidth = 1.8f
         }
-        canvas.drawRect(24f, 24f, w - 24f, h - 24f, outerBorder)
-        canvas.drawRect(34f, 34f, w - 34f, h - 34f, innerBorder)
+        canvas.drawRect(marginInset, marginInset, w - marginInset, h - marginInset, outerBorder)
+        canvas.drawRect(marginInset + 9f, marginInset + 9f, w - marginInset - 9f, h - marginInset - 9f, innerBorder)
 
-        if (!showStampCrest) return 60f
+        // Optional personal surveyor / user-uploaded custom stamp or signature at lower-right corner
+        val sealBmp = decodeCustomSealBitmap(context, config.customSealUri)
+        if (sealBmp != null) {
+            val targetSize = min(130f, w * 0.11f)
+            val dst = RectF(
+                w - marginInset - targetSize - 26f,
+                h - marginInset - targetSize - 56f,
+                w - marginInset - 26f,
+                h - marginInset - 56f
+            )
+            val sealPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = 205 }
+            canvas.drawBitmap(sealBmp, null, dst, sealPaint)
+            sealBmp.recycle()
+        }
 
-        // 4. Top Stamp Crest Header Box (Traditional BD Non-Judicial Stamp Look)
+        if (showLegalDisclaimer) {
+            drawBottomLegalFooter(canvas, w, h, config)
+        }
+
+        if (!showStampCrest) return marginInset + 32f
+
+        // 4. Stamp Crest Header Box
+        // When preset == TORN_100_STAMP and bundled asset is available, composite the authentic torn 100Tk crest
+        // strictly above y = min(332f, h * 0.19f) so interior parchment at (120, 420) stays warm sepia (R >= G > B).
+        val stampBmp = if (config.preset == PaperPreset.TORN_100_STAMP) {
+            loadBundledPaperBitmap(context, R.drawable.bg_old_torn_stamp_paper)
+        } else null
+
+        if (stampBmp != null) {
+            val crestTop = marginInset + 6f
+            val crestHeight = min(296f, h * 0.16f)
+            val crestBottom = crestTop + crestHeight
+            val srcBottomPx = (stampBmp.height * 0.285f).toInt().coerceIn(80, stampBmp.height)
+            val srcRect = Rect(0, 0, stampBmp.width, srcBottomPx)
+            val dstRect = RectF(marginInset + 6f, crestTop, w - marginInset - 6f, crestBottom)
+            val scLayer = canvas.saveLayer(dstRect, null)
+            canvas.drawBitmap(stampBmp, srcRect, dstRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            // Smooth linear fade across bottom 32px of the crest so it blends naturally onto the parchment sheet
+            val fadePaint = Paint().apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                shader = LinearGradient(
+                    0f, crestBottom - 36f, 0f, crestBottom,
+                    intArrayOf(AndroidColor.BLACK, AndroidColor.TRANSPARENT),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(dstRect.left, crestBottom - 36f, dstRect.right, crestBottom, fadePaint)
+            canvas.restoreToCount(scLayer)
+
+            // Crisp document title strip immediately below the 100Tk torn crest
+            val stripTop = crestBottom + 6f
+            val hdrTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_STAMP_GREEN
+                textSize = 25f
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val metaTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_SEPIA_DARK
+                textSize = 16.5f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(headerLabelBn, w / 2f, stripTop + 26f, hdrTitle)
+            canvas.drawText("$stampValueLabel • $serialTag", w / 2f, stripTop + 52f, metaTitle)
+            return stripTop + 70f
+        }
+
+        // Procedural Vector Antique Crest Header (used for non-stamp presets or headless unit tests)
         val crestTop = 48f
         val crestBottom = 174f
         val crestRect = RectF(52f, crestTop, w - 52f, crestBottom)
@@ -126,7 +443,6 @@ object VintagePaperRenderer {
         canvas.drawRoundRect(crestRect, 12f, 12f, crestFill)
         canvas.drawRoundRect(crestRect, 12f, 12f, innerBorder)
 
-        // Left & Right embossed seal medallions
         val sealStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = INK_STAMP_GREEN
             style = Paint.Style.STROKE
@@ -175,51 +491,112 @@ object VintagePaperRenderer {
 
         return crestBottom + 22f
     }
+
+    fun drawBottomLegalFooter(
+        canvas: AndroidCanvas,
+        w: Int,
+        h: Int,
+        config: PaperEngineConfig = defaultConfig
+    ) {
+        val barH = 34f
+        val barTop = h - 52f
+        val bg = Paint().apply {
+            color = if (!config.enabled || config.preset == PaperPreset.CLEAN_WHITE) {
+                AndroidColor.argb(235, 252, 240, 240)
+            } else {
+                AndroidColor.argb(215, 244, 224, 184)
+            }
+        }
+        canvas.drawRect(36f, barTop, w - 36f, barTop + barH, bg)
+        val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_RED_SEAL
+            textSize = (w * 0.0125f).coerceIn(14f, 22f)
+            isFakeBoldText = true
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(N04_NON_OFFICIAL_DISCLAIMER_BN, w / 2f, barTop + 23f, txtP)
+    }
 }
 
 /**
  * Compose wrapper rendering Deeds, Khatians, Agreements, Schedules, and Custom Legal Papers
- * inside an authentic aged Bangladeshi stamp-paper / old parchment frame.
+ * inside an authentic torn/aged Bangladeshi stamp-paper / old parchment frame.
  */
 @Composable
 fun VintageStampPaperCard(
     headerTitle: String,
-    stampBadge: String = "প্রাচীন কাগজ শৈলী (খসড়া)",
+    stampBadge: String = "প্রাচীন ছেঁড়া কাগজ শৈলী (খসড়া)",
     serialNumber: String = "BD-DRAFT-2026",
-    disclaimerText: String = "অস্বীকৃতি: এটি আনসার্টিফায়েড ডিজিটাল খসড়া/পুনর্গঠন; আসল সরকারি রেজিস্ট্রিকৃত দলিল নয়।",
+    disclaimerText: String = VintagePaperRenderer.N04_NON_OFFICIAL_DISCLAIMER_BN,
+    paperConfig: PaperEngineConfig = VintagePaperRenderer.defaultConfig,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val parchmentBrush = Brush.verticalGradient(
-        colors = listOf(
-            Color(0xFFF7EBD0),
-            Color(0xFFF0DFB8),
-            Color(0xFFE7D09F)
+    val isOldPaper = paperConfig.enabled && paperConfig.preset != PaperPreset.CLEAN_WHITE
+    val parchmentBrush = if (isOldPaper) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFFF7EBD0),
+                Color(0xFFF0DFB8),
+                Color(0xFFE7D09F)
+            )
         )
-    )
+    } else {
+        Brush.verticalGradient(listOf(Color.White, Color(0xFFFAFAFA)))
+    }
+
+    val borderBrown = if (isOldPaper) Color(0xFF6B4C25) else Color(0xFF0F6B54)
+    val borderInner = if (isOldPaper) Color(0xFF174E3D) else Color(0xFF0F6B54).copy(alpha = 0.45f)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(parchmentBrush)
-            .border(2.dp, Color(0xFF6B4C25), RoundedCornerShape(14.dp))
+            .border(2.dp, borderBrown, RoundedCornerShape(14.dp))
             .padding(5.dp)
-            .border(1.dp, Color(0xFF174E3D), RoundedCornerShape(10.dp))
+            .border(1.dp, borderInner, RoundedCornerShape(10.dp))
     ) {
-        // Subtle aged paper spots and traditional mid-fold crease overlay
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val spotColor = Color(0x166B4C25)
-            for (i in 0 until 28) {
-                val x = ((i * 137 + 41) % 100) / 100f * size.width
-                val y = ((i * 251 + 19) % 100) / 100f * size.height
-                drawCircle(spotColor, radius = (2 + (i % 4)).toFloat(), center = Offset(x, y))
+        if (isOldPaper) {
+            val paperDrawableRes = when (paperConfig.preset) {
+                PaperPreset.TORN_100_STAMP -> R.drawable.bg_old_torn_stamp_paper
+                PaperPreset.TORN_KHATIAN_FORM -> R.drawable.bg_old_torn_khatian_paper
+                else -> R.drawable.bg_old_torn_paper
             }
-            drawLine(
-                color = Color(0x226B4C25),
-                start = Offset(12f, size.height * 0.5f),
-                end = Offset(size.width - 12f, size.height * 0.5f),
-                strokeWidth = 2f
+            Image(
+                painter = painterResource(id = paperDrawableRes),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .matchParentSize()
+                    .alpha(if (paperConfig.readabilityGuard) 0.24f else 0.42f)
             )
+
+            // Procedural aged paper spots and traditional mid-fold crease overlay
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val spotColor = Color(0x186B4C25)
+                val count = (16 + paperConfig.stainIntensity * 26).toInt()
+                for (i in 0 until count) {
+                    val x = ((i * 137 + paperConfig.seed) % 100) / 100f * size.width
+                    val y = ((i * 251 + paperConfig.seed * 3) % 100) / 100f * size.height
+                    drawCircle(spotColor, radius = (2 + (i % 5)).toFloat(), center = Offset(x, y))
+                }
+                if (paperConfig.foldIntensity > 0.1f) {
+                    val creaseColor = Color(0x286B4C25).copy(alpha = 0.22f * paperConfig.foldIntensity)
+                    drawLine(
+                        color = creaseColor,
+                        start = Offset(10f, size.height * 0.34f),
+                        end = Offset(size.width - 10f, size.height * 0.34f),
+                        strokeWidth = 2.2f
+                    )
+                    drawLine(
+                        color = creaseColor,
+                        start = Offset(10f, size.height * 0.67f),
+                        end = Offset(size.width - 10f, size.height * 0.67f),
+                        strokeWidth = 2.2f
+                    )
+                }
+            }
         }
 
         Column(
@@ -228,13 +605,12 @@ fun VintageStampPaperCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Traditional Stamp-Paper Top Crest
             Surface(
-                color = Color(0x1A174E3D),
+                color = if (isOldPaper) Color(0x22174E3D) else Color(0x120F6B54),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, Color(0xFF174E3D).copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                    .border(1.dp, borderInner.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -270,7 +646,7 @@ fun VintageStampPaperCard(
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF6B4C25).copy(alpha = 0.35f))
+            HorizontalDivider(color = borderBrown.copy(alpha = 0.35f))
 
             Column(
                 modifier = Modifier.fillMaxWidth(),

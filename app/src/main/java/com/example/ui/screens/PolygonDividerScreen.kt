@@ -41,7 +41,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -112,6 +116,16 @@ fun PolygonDividerScreen(
     // User-editable 4 boundaries per parcel index
     val customBoundaries = remember { mutableStateMapOf<Int, ParcelFourBoundaries>() }
     var toast by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    // N05 Boundary Move & Fit Area states
+    var moveEdgeIndex by remember { mutableIntStateOf(0) }
+    var moveDeltaDecimalText by remember { mutableStateOf("2.0") }
+    var moveResultSummary by remember { mutableStateOf("") }
+    var fitTargetDecimalText by remember { mutableStateOf("6.0") }
+    var fitAspectRatioText by remember { mutableStateOf("1.5") }
+    var fitAnchorCornerIdx by remember { mutableIntStateOf(0) }
+    var fitAreaSummary by remember { mutableStateOf("") }
 
     BackHandler(enabled = showHoleDialog || activeTab != 0) {
         if (showHoleDialog) showHoleDialog = false else activeTab = 0
@@ -536,6 +550,169 @@ fun PolygonDividerScreen(
                             }
                         }
 
+                        // N05. Boundary Move & Fit Area Tools
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .neuSurface(cornerRadius = 20.dp, elevation = 5.dp)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "N05. সীমানা সরানো (Boundary Move) ও নির্দিষ্ট জায়গা ফিট",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (parsedVertices.size >= 3) {
+                                    Text("কোন বাহু সরাবেন:", style = MaterialTheme.typography.labelMedium)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        parsedVertices.indices.forEach { idx ->
+                                            NeuPillChip(
+                                                text = "বাহু ${idx + 1}",
+                                                selected = moveEdgeIndex.mod(parsedVertices.size) == idx,
+                                                onClick = { moveEdgeIndex = idx }
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = moveDeltaDecimalText,
+                                        onValueChange = { moveDeltaDecimalText = it },
+                                        label = { Text("লক্ষ্য +/- শতক") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val delta = moveDeltaDecimalText.toDoubleOrNull() ?: 0.0
+                                            val res = PolygonDividerEngine.adjustBoundaryByTargetDeltaDecimal(
+                                                poly = parsedVertices,
+                                                edgeIndex = moveEdgeIndex,
+                                                deltaDecimal = delta
+                                            )
+                                            if (res.updatedVertices.size >= 3) {
+                                                verticesText = res.updatedVertices.joinToString("\n") {
+                                                    String.format(Locale.US, "%.2f, %.2f", it.x, it.y)
+                                                }
+                                                moveResultSummary = String.format(
+                                                    Locale.US,
+                                                    "বাহু %d: %.2f ফুট সরানো হয়েছে (%.2f → %.2f শতক)",
+                                                    res.edgeIndex + 1, res.shiftDistanceFt, res.areaBeforeDecimal, res.areaAfterDecimal
+                                                )
+                                                toast = moveResultSummary
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                        modifier = Modifier.weight(1f).testTag("divider_boundary_move_btn")
+                                    ) { Text("সীমানা সরান", maxLines = 1) }
+                                }
+                                if (moveResultSummary.isNotBlank()) {
+                                    Text(moveResultSummary, style = MaterialTheme.typography.bodySmall, color = EmeraldPrimary, fontWeight = FontWeight.SemiBold)
+                                }
+
+                                Spacer(Modifier.height(4.dp))
+                                Text("নির্দিষ্ট শতক জায়গা ফিট (Fit Area):", style = MaterialTheme.typography.labelMedium)
+                                if (parsedVertices.size >= 3) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        parsedVertices.indices.forEach { idx ->
+                                            NeuPillChip(
+                                                text = "কোণ ${idx + 1}",
+                                                selected = fitAnchorCornerIdx.mod(parsedVertices.size) == idx,
+                                                onClick = { fitAnchorCornerIdx = idx }
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = fitTargetDecimalText,
+                                        onValueChange = { fitTargetDecimalText = it },
+                                        label = { Text("ফিট শতক") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = fitAspectRatioText,
+                                        onValueChange = { fitAspectRatioText = it },
+                                        label = { Text("দৈর্ঘ্য:প্রস্থ") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val tgt = fitTargetDecimalText.toDoubleOrNull() ?: 5.0
+                                            val ratio = fitAspectRatioText.toDoubleOrNull() ?: 1.5
+                                            val fit = PolygonDividerEngine.fitTargetRectangleParcel(
+                                                boundsPoly = parsedVertices,
+                                                targetDecimal = tgt,
+                                                anchorCornerIndex = fitAnchorCornerIdx,
+                                                aspectRatio = ratio
+                                            )
+                                            fitAreaSummary = if (fit.insideBounds) {
+                                                String.format(
+                                                    Locale.US,
+                                                    "ফিট ফলাফল: %.2f শতক | মাপ: %.1f' × %.1f' (%d কোণা)\n%s",
+                                                    fit.actualDecimal,
+                                                    fit.widthFt,
+                                                    fit.heightFt,
+                                                    fit.parcelVertices.size,
+                                                    fit.parcelVertices.joinToString(" ; ") {
+                                                        String.format(Locale.US, "(%.1f, %.1f)", it.x, it.y)
+                                                    }
+                                                )
+                                            } else {
+                                                "মূল সীমানার ভেতরে ফিট করা যায়নি"
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("divider_fit_area_btn")
+                                    ) { Text("ফিট মাপ বের করুন", maxLines = 1) }
+
+                                    Button(
+                                        onClick = {
+                                            val tgt = fitTargetDecimalText.toDoubleOrNull() ?: 5.0
+                                            val ratio = fitAspectRatioText.toDoubleOrNull() ?: 1.5
+                                            val fit = PolygonDividerEngine.fitTargetRectangleParcel(
+                                                boundsPoly = parsedVertices,
+                                                targetDecimal = tgt,
+                                                anchorCornerIndex = fitAnchorCornerIdx,
+                                                aspectRatio = ratio
+                                            )
+                                            if (fit.parcelVertices.size >= 3) {
+                                                holes.add(
+                                                    HoleCutoutPolygon(
+                                                        id = "fit_${System.currentTimeMillis()}",
+                                                        label = String.format(Locale.US, "ফিট %.2f শতক", fit.actualDecimal),
+                                                        vertices = fit.parcelVertices
+                                                    )
+                                                )
+                                                toast = "ফিট পার্সেল ক্যানভাসে যুক্ত হয়েছে"
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("ক্যানভাসে দেখান", maxLines = 1) }
+                                }
+                                if (fitAreaSummary.isNotBlank()) {
+                                    Text(
+                                        text = fitAreaSummary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TealSecondary,
+                                        modifier = Modifier.testTag("divider_fit_area_result")
+                                    )
+                                }
+                            }
+                        }
+
                         // Results, Frontage Comparison, Editable 4 Boundaries & Exports
                         item {
                             Column(
@@ -646,9 +823,13 @@ fun PolygonDividerScreen(
                                         )
                                         Button(
                                             onClick = {
-                                                legacyResult?.let { repo.saveDivisionRecord(it) }
-                                                val res = LandDivisionProEngine.exportProDivisionReport(context, exportReport, asPdf = false)
-                                                toast = "প্রো বণ্টন নকশা PNG সেভ: ${res.displayPath}"
+                                                scope.launch {
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        legacyResult?.let { repo.saveDivisionRecord(it) }
+                                                        LandDivisionProEngine.exportProDivisionReport(context, exportReport, asPdf = false)
+                                                    }
+                                                    toast = "প্রো বণ্টন নকশা PNG সেভ: ${res.displayPath}"
+                                                }
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                             modifier = Modifier.weight(1f).testTag("divider_export_png")
@@ -656,9 +837,13 @@ fun PolygonDividerScreen(
 
                                         OutlinedButton(
                                             onClick = {
-                                                legacyResult?.let { repo.saveDivisionRecord(it) }
-                                                val res = LandDivisionProEngine.exportProDivisionReport(context, exportReport, asPdf = true)
-                                                toast = "প্রো বণ্টন PDF সেভ: ${res.displayPath}"
+                                                scope.launch {
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        legacyResult?.let { repo.saveDivisionRecord(it) }
+                                                        LandDivisionProEngine.exportProDivisionReport(context, exportReport, asPdf = true)
+                                                    }
+                                                    toast = "প্রো বণ্টন PDF সেভ: ${res.displayPath}"
+                                                }
                                             },
                                             modifier = Modifier.weight(1f).testTag("divider_export_pdf")
                                         ) { Text("PDF সেভ", maxLines = 1) }

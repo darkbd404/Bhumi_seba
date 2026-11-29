@@ -15,14 +15,18 @@ import android.util.Base64
 import com.example.model.DeedDraftDocument
 import com.example.model.DeedTemplateType
 import com.example.model.OcrExtractedField
+import com.example.model.PaperEngineConfig
+import com.example.model.PaperPreset
 import com.example.model.SurveyReportConfig
 import com.example.model.SurveyorProfile
+import com.example.ui.components.VintagePaperRenderer
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
@@ -41,24 +45,121 @@ data class ExportedFileResult(
 object DocumentAndReportEngine {
 
     const val LEGAL_DRAFT_DISCLAIMER_BN =
-        "সতর্কতা: এটি শুধুমাত্র প্রাথমিক খসড়া (Draft)। রেজিস্ট্রিকৃত সরকারি দলিল বা আইনি সনদ হিসেবে গণ্য করার আগে অবশ্যই বিজ্ঞ আইনজীবী/দলিল লেখক দ্বারা যাচাই করুন।"
+        VintagePaperRenderer.N04_NON_OFFICIAL_DISCLAIMER_BN
     const val LEGAL_DRAFT_DISCLAIMER_EN =
-        "LEGAL NOTICE: This document is an UNCERTIFIED DRAFT for reference only. Review with a qualified advocate or sub-registrar before execution."
+        "PERSONAL COPY: Not an official govt register/record; only registered deeds/official Porcha are legally valid."
+
+    fun formatBangabdaDate(millis: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = millis }
+        val gYear = cal.get(Calendar.YEAR)
+        val gMonth = cal.get(Calendar.MONTH) + 1 // 1..12
+        val gDay = cal.get(Calendar.DAY_OF_MONTH)
+        val doy = cal.get(Calendar.DAY_OF_YEAR)
+        val isLeap = (gYear % 4 == 0 && gYear % 100 != 0) || (gYear % 400 == 0)
+        // April 14 is 1st Boishakh in Bangladesh revised calendar
+        val boishakhStartDoy = if (isLeap) 105 else 104
+        val banglaYear = if (doy >= boishakhStartDoy) gYear - 593 else gYear - 594
+        val monthLengths = intArrayOf(31, 31, 31, 31, 31, 31, 30, 30, 30, 30, if (isLeap) 30 else 29, 30)
+        val monthNames = listOf(
+            "বৈশাখ", "জ্যৈষ্ঠ", "আষাঢ়", "শ্রাবণ", "ভাদ্র", "আশ্বিন",
+            "কার্তিক", "অগ্রহায়ণ", "পৌষ", "মাঘ", "ফাল্গুন", "চৈত্র"
+        )
+        var delta = doy - boishakhStartDoy
+        if (delta < 0) {
+            val prevYearDays = if (((gYear - 1) % 4 == 0 && (gYear - 1) % 100 != 0) || ((gYear - 1) % 400 == 0)) 366 else 365
+            delta += prevYearDays
+        }
+        var mIdx = 0
+        var rem = delta
+        while (mIdx < 11 && rem >= monthLengths[mIdx]) {
+            rem -= monthLengths[mIdx]
+            mIdx++
+        }
+        val bDay = rem + 1
+        return "${toBanglaDigits(bDay)} ${monthNames[mIdx]}, ${toBanglaDigits(banglaYear)} বঙ্গাব্দ (খ্রি: $gDay/$gMonth/$gYear)"
+    }
+
+    fun toBanglaDigits(number: Number): String {
+        val en = number.toString()
+        val bnDigits = charArrayOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')
+        return buildString(en.length) {
+            for (ch in en) {
+                if (ch in '0'..'9') append(bnDigits[ch - '0']) else append(ch)
+            }
+        }
+    }
+
+    fun takaToBanglaWords(amountStr: String): String {
+        val cleaned = bengaliDigitsToEnglish(amountStr).replace(",", "").trim()
+        val amount = cleaned.toDoubleOrNull()?.toLong() ?: return ""
+        if (amount <= 0L) return ""
+        val units = arrayOf(
+            "", "এক", "দুই", "তিন", "চার", "পাঁচ", "ছয়", "সাত", "আট", "নয়",
+            "দশ", "এগারো", "বারো", "তেরো", "চৌদ্দ", "পনেরো", "ষোলো", "সতেরো", "আঠারো", "উনিশ",
+            "বিশ", "একুশ", "বাইশ", "তেইশ", "চব্বিশ", "পঁচিশ", "ছাব্বিশ", "সাতাশ", "আটাশ", "ঊনত্রিশ",
+            "ত্রিশ", "একত্রিশ", "বত্রিশ", "তেত্রিশ", "চৌত্রিশ", "পঁয়ত্রিশ", "ছত্রিশ", "সাঁইত্রিশ", "আটত্রিশ", "ঊনচল্লিশ",
+            "চল্লিশ", "একচল্লিশ", "বিয়াল্লিশ", "তেতাল্লিশ", "চুয়াল্লিশ", "পঁয়তাল্লিশ", "ছেচল্লিশ", "সাতচল্লিশ", "আটচল্লিশ", "ঊনপঞ্চাশ",
+            "পঞ্চাশ", "একান্ন", "বাহান্ন", "তিপ্পান্ন", "চুয়ান্ন", "পঞ্চান্ন", "ছাপ্পান্ন", "সাতান্ন", "আটান্ন", "ঊনষাট",
+            "ষাট", "একষট্টি", "বাষট্টি", "তেষট্টি", "চৌষট্টি", "পঁয়ষট্টি", "ছেষট্টি", "সাতষট্টি", "আটষট্টি", "ঊনসত্তর",
+            "সত্তর", "একাত্তর", "বাহাত্তর", "তিয়াত্তর", "চুয়াত্তর", "পঁচাত্তর", "ছিয়াত্তর", "সাতাত্তর", "আটাত্তর", "ঊনআশি",
+            "আশি", "একাশি", "বিরাশি", "তিরাশি", "চুরাশি", "পঁচাশি", "ছিয়াশি", "সাতাশি", "আটাশি", "ঊননব্বই",
+            "নব্বই", "একানব্বই", "বিরানব্বই", "তিরানব্বই", "চুরানব্বই", "পঁচানব্বই", "ছিয়ানব্বই", "সাতানব্বই", "আটানব্বই", "নিরানব্বই"
+        )
+        fun twoDigit(n: Long): String = if (n in 1..99) units[n.toInt()] else ""
+        val sb = StringBuilder()
+        var rem = amount
+        val crore = rem / 10_000_000L
+        if (crore > 0) {
+            sb.append(if (crore < 100) twoDigit(crore) else takaToBanglaWords(crore.toString()).removeSuffix(" টাকা মাত্র"))
+            sb.append(" কোটি ")
+            rem %= 10_000_000L
+        }
+        val lakh = rem / 100_000L
+        if (lakh > 0) {
+            sb.append(twoDigit(lakh)).append(" লক্ষ ")
+            rem %= 100_000L
+        }
+        val thousand = rem / 1_000L
+        if (thousand > 0) {
+            sb.append(twoDigit(thousand)).append(" হাজার ")
+            rem %= 1_000L
+        }
+        val hundred = rem / 100L
+        if (hundred > 0) {
+            sb.append(twoDigit(hundred)).append(" শত ")
+            rem %= 100L
+        }
+        if (rem > 0) {
+            sb.append(twoDigit(rem)).append(" ")
+        }
+        return sb.toString().trim().replace(Regex("\\s+"), " ") + " টাকা মাত্র"
+    }
 
     fun buildDeedText(doc: DeedDraftDocument, profile: SurveyorProfile = SurveyorProfile()): String {
         val bn = doc.languageBn
         val title = doc.title.ifBlank { if (bn) doc.templateType.titleBn else doc.templateType.titleEn }
         val date = doc.deedDate.ifBlank { SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Date()) }
+        val bDate = doc.bangabdaDate.ifBlank { formatBangabdaDate() }
+        val takaWords = takaToBanglaWords(doc.transactionValueBdt)
         val disclaimer = if (bn) LEGAL_DRAFT_DISCLAIMER_BN else LEGAL_DRAFT_DISCLAIMER_EN
 
         return if (bn) {
+            val valueLine = buildString {
+                append(doc.transactionValueBdt.ifBlank { "প্রযোজ্য নয় / বর্ণিত" })
+                append(" টাকা")
+                if (takaWords.isNotBlank()) append(" (কথায়: $takaWords)")
+            }
+            val customExtraBlock = buildString {
+                if (doc.customFieldsText.isNotBlank()) append("অতিরিক্ত কাস্টম তথ্য:\n${doc.customFieldsText}\n")
+                if (doc.customNotes.isNotBlank()) append("অতিরিক্ত নোট:\n${doc.customNotes}\n")
+            }
             """
 ============================================================
 $title
 ============================================================
 [$disclaimer]
 
-তারিখ: $date
+তারিখ: $date  |  বাংলা তারিখ: $bDate
 
 ১. প্রথম পক্ষ (দাতা / বিক্রেতা / মালিক):
    নাম: ${doc.firstPartyName.ifBlank { "......................." }}
@@ -78,7 +179,7 @@ $title
    জরিপের ধরন: ${doc.khatianType} | খতিয়ান নং: ${doc.khatianNumber.ifBlank { "..........." }}
    দাগ নং: ${doc.dagNumber.ifBlank { "..........." }} | জমির শ্রেণি: ${doc.landClass}
    জমির পরিমাণ: ${doc.areaDecimal.ifBlank { "..........." }} শতাংশ
-   পণ / মূল্য: ${doc.transactionValueBdt.ifBlank { "প্রযোজ্য নয় / বর্ণিত" }} টাকা
+   পণ / মূল্য: $valueLine
 
 ৪. চৌহদ্দি (চারিদিকের সীমানা):
    উত্তরে: ${doc.boundaryNorth.ifBlank { "......................." }}
@@ -89,7 +190,7 @@ $title
 ৫. শর্তাবলি ও বক্তব্য:
 ${doc.termsAndConditions.ifBlank { defaultTermsForTemplate(doc.templateType, true) }}
 
-${if (doc.customNotes.isNotBlank()) "অতিরিক্ত নোট:\n${doc.customNotes}\n" else ""}
+$customExtraBlock
 ৬. সাক্ষীগণের স্বাক্ষর:
    ১ম সাক্ষী: ${doc.witness1.ifBlank { "_____________________" }}
    ২য় সাক্ষী: ${doc.witness2.ifBlank { "_____________________" }}
@@ -252,53 +353,42 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
         bytes: ByteArray,
         desktopFallbackDir: File? = null
     ): ExportedFileResult {
-        if (context == null) {
-            val dir = desktopFallbackDir ?: File(System.getProperty("java.io.tmpdir"), "BhumiSurveyDocs")
-            dir.mkdirs()
-            val f = File(dir, fileNameWithExt)
-            FileOutputStream(f).use { it.write(bytes) }
-            return ExportedFileResult(Uri.fromFile(f), f.absolutePath)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileNameWithExt)
-                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/BhumiSurvey")
-            }
-            val uri = context.contentResolver.insert(MediaStore.Files.getContentUri("external"), values)
-            if (uri != null) {
-                val stream = context.contentResolver.openOutputStream(uri)
-                if (stream != null) {
-                    stream.use { it.write(bytes) }
-                    return ExportedFileResult(uri, "Documents/BhumiSurvey/$fileNameWithExt")
-                }
-            }
-        }
-        val fallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: context.filesDir, "BhumiSurvey")
-        fallbackDir.mkdirs()
-        val f = File(fallbackDir, fileNameWithExt)
-        FileOutputStream(f).use { it.write(bytes) }
-        return ExportedFileResult(Uri.fromFile(f), f.absolutePath)
+        val res = ExportStreamWriter.saveBinaryFileToDownloadsWithResult(
+            context = context,
+            bytes = bytes,
+            fileName = fileNameWithExt,
+            mimeType = mimeType,
+            subFolder = "BhumiSebaDigital",
+            desktopFallbackDir = desktopFallbackDir
+        )
+        return ExportedFileResult(res.uri, res.displayPath)
     }
 
-    fun renderDeedDraftBitmap(doc: DeedDraftDocument, profile: SurveyorProfile = SurveyorProfile()): Bitmap {
+    fun renderDeedDraftBitmap(
+        doc: DeedDraftDocument,
+        profile: SurveyorProfile = SurveyorProfile(),
+        overridePaperConfig: PaperEngineConfig? = null
+    ): Bitmap {
         val text = buildDeedText(doc, profile)
+        val effConfig = overridePaperConfig ?: doc.paperConfig ?: VintagePaperRenderer.defaultConfig
         return renderVintageLegalBitmap(
             title = doc.title.ifBlank { if (doc.languageBn) doc.templateType.titleBn else doc.templateType.titleEn },
-            stampValueLabel = if (doc.languageBn) "১০০ টাকা (নন-জুডিশিয়াল নমুনা)" else "BDT 100 Non-Judicial Draft",
+            stampValueLabel = if (doc.languageBn) effConfig.preset.badgeBn else "BDT 100 Non-Judicial Draft",
             serialTag = "নং- ${doc.id.take(8).uppercase()}",
             bodyText = text,
-            disclaimer = if (doc.languageBn) LEGAL_DRAFT_DISCLAIMER_BN else LEGAL_DRAFT_DISCLAIMER_EN
+            disclaimer = if (doc.languageBn) LEGAL_DRAFT_DISCLAIMER_BN else LEGAL_DRAFT_DISCLAIMER_EN,
+            paperConfig = effConfig
         )
     }
 
-    /** Renders any Deed, Historical Reproduction, Agreement, Contract, or Land Schedule on Authentic Vintage Aged Paper */
+    /** Renders any Deed, Historical Reproduction, Agreement, Contract, or Land Schedule on Authentic Vintage Torn/Aged Paper */
     fun renderVintageLegalBitmap(
         title: String,
-        stampValueLabel: String = "১০০ টাকা (প্রাচীন কাগজ শৈলী)",
+        stampValueLabel: String = "১০০ টাকা (প্রাচীন ছেঁড়া কাগজ শৈলী)",
         serialTag: String = "BD-DEED-DRAFT",
         bodyText: String,
-        disclaimer: String = LEGAL_DRAFT_DISCLAIMER_BN
+        disclaimer: String = LEGAL_DRAFT_DISCLAIMER_BN,
+        paperConfig: PaperEngineConfig = VintagePaperRenderer.defaultConfig
     ): Bitmap {
         val wrappedLines = mutableListOf<String>()
         bodyText.lines().forEach { raw ->
@@ -315,41 +405,41 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
         }
         val w = 1654
         val lineH = 34
-        val h = maxOf(2339, 320 + wrappedLines.size * lineH)
+        val h = maxOf(2339, 440 + wrappedLines.size * lineH)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        var y = com.example.ui.components.VintagePaperRenderer.drawAgedStampPaperBackground(
+        var y = VintagePaperRenderer.drawAgedStampPaperBackground(
             canvas = canvas,
             w = w,
             h = h,
             headerLabelBn = title.take(66),
             stampValueLabel = stampValueLabel,
             serialTag = serialTag,
-            showStampCrest = true
+            showStampCrest = true,
+            config = paperConfig,
+            showLegalDisclaimer = true
         ) + 26f
 
         val noticePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = com.example.ui.components.VintagePaperRenderer.INK_RED_SEAL
-            textSize = 22f
+            color = VintagePaperRenderer.INK_RED_SEAL
+            textSize = 21f
             isFakeBoldText = true
         }
         canvas.drawText(disclaimer.take(96), 68f, y, noticePaint)
         y += 42f
 
+        val headingColor = VintagePaperRenderer.inkColorFor(paperConfig, heading = true)
+        val bodyColor = VintagePaperRenderer.inkColorFor(paperConfig, heading = false)
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = com.example.ui.components.VintagePaperRenderer.INK_SEPIA_DARK
+            color = bodyColor
             textSize = 24f
             typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.NORMAL)
         }
         wrappedLines.forEach { ln ->
             val isHeading = ln.startsWith("===") || ln.matches(Regex("^[১২৩৪৫৬৭৮৯1-9]\\.\\s.*"))
             bodyPaint.isFakeBoldText = isHeading
-            bodyPaint.color = if (isHeading) {
-                com.example.ui.components.VintagePaperRenderer.INK_STAMP_GREEN
-            } else {
-                com.example.ui.components.VintagePaperRenderer.INK_SEPIA_DARK
-            }
+            bodyPaint.color = if (isHeading) headingColor else bodyColor
             canvas.drawText(ln, 68f, y, bodyPaint)
             y += lineH
         }
@@ -370,7 +460,19 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        canvas.drawColor(Color.WHITE)
+        val paperCfg = VintagePaperRenderer.defaultConfig
+        if (paperCfg.enabled && paperCfg.preset != PaperPreset.CLEAN_WHITE) {
+            VintagePaperRenderer.drawAgedStampPaperBackground(
+                canvas = canvas,
+                w = w,
+                h = h,
+                showStampCrest = false,
+                config = paperCfg.copy(preset = PaperPreset.TORN_BLANK_PARCHMENT),
+                showLegalDisclaimer = false
+            )
+        } else {
+            canvas.drawColor(Color.WHITE)
+        }
 
         val borderPaint = Paint().apply {
             color = Color.parseColor("#0F6B54")

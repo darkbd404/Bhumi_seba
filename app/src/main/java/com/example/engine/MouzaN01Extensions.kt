@@ -85,8 +85,40 @@ object MouzaN01Extensions {
         val hasFlate = text.contains("/FlateDecode")
         val hasTextObjects = text.contains("Tj") || text.contains("TJ") || text.contains("/Font")
 
+        // Strip compressed binary stream bodies (/FlateDecode, /DCTDecode, /JPXDecode, /LZWDecode, /CCITTFaxDecode, /Subtype /Image)
+        // so regex never scans multi-megabyte compressed raster bytes.
+        val uncompressedText = buildString {
+            var cursor = 0
+            val n = text.length
+            while (cursor < n) {
+                val streamIdx = text.indexOf("stream", cursor)
+                if (streamIdx < 0) {
+                    append(text, cursor, n)
+                    break
+                }
+                val dictStart = (streamIdx - 320).coerceAtLeast(cursor)
+                val dictHeader = text.substring(dictStart, streamIdx)
+                val isCompressedOrImage = dictHeader.contains("/FlateDecode") ||
+                    dictHeader.contains("/DCTDecode") ||
+                    dictHeader.contains("/JPXDecode") ||
+                    dictHeader.contains("/LZWDecode") ||
+                    dictHeader.contains("/CCITTFaxDecode") ||
+                    dictHeader.contains("/JBIG2Decode") ||
+                    dictHeader.contains("/Image")
+                val endIdx = text.indexOf("endstream", streamIdx + 6)
+                if (isCompressedOrImage && endIdx > streamIdx) {
+                    append(text, cursor, streamIdx)
+                    append(" ")
+                    cursor = endIdx + 9
+                } else {
+                    append(text, cursor, streamIdx + 6)
+                    cursor = streamIdx + 6
+                }
+            }
+        }
+
         val mediaBoxRegex = Regex("""/MediaBox\s*\[\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*]""")
-        val mbMatch = mediaBoxRegex.find(text)
+        val mbMatch = mediaBoxRegex.find(uncompressedText)
         val mbX0 = mbMatch?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
         val mbY0 = mbMatch?.groupValues?.get(2)?.toFloatOrNull() ?: 0f
         val mbX1 = mbMatch?.groupValues?.get(3)?.toFloatOrNull() ?: 1000f
@@ -94,15 +126,16 @@ object MouzaN01Extensions {
         val pageW = (mbX1 - mbX0).roundToInt().coerceAtLeast(100)
         val pageH = (mbY1 - mbY0).roundToInt().coerceAtLeast(100)
 
-        val pageCount = Regex("""/Type\s*/Page[^s]""").findAll(text).count().coerceAtLeast(1)
+        val pageCount = Regex("""/Type\s*/Page[^s]""").findAll(uncompressedText).count().coerceAtLeast(1)
 
-        // Extract uncompressed PDF move/line/rect path sequences
+        // Extract uncompressed PDF move/line/rect path sequences (capped at 512 KB of uncompressed streams)
         val extractedPolys = ArrayList<List<Pair<Float, Float>>>()
         var currentPoly = ArrayList<Pair<Float, Float>>()
         var vectorSegments = 0
 
+        val scanText = if (uncompressedText.length > 512_000) uncompressedText.substring(0, 512_000) else uncompressedText
         val opRegex = Regex("""(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(m|l)\b|(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+re\b|\b(h|S|s|f|F|B|b|n)\b""")
-        opRegex.findAll(text).forEach { m ->
+        opRegex.findAll(scanText).forEach { m ->
             when {
                 m.groupValues[3] == "m" -> {
                     if (currentPoly.size >= 3) extractedPolys.add(currentPoly)
@@ -145,8 +178,8 @@ object MouzaN01Extensions {
         }
         if (currentPoly.size >= 3) extractedPolys.add(currentPoly)
 
-        // Detect scale suggestion from visible ASCII/UTF-8 text
-        val utf8Text = runCatching { String(bytes, Charsets.UTF_8) }.getOrDefault(text)
+        // Detect scale suggestion from visible uncompressed text only (capped at 256 KB)
+        val scaleSearchSnippet = if (scanText.length > 256_000) scanText.substring(0, 256_000) else scanText
         var detectedScaleLabel: String? = null
         var suggestedFpi: Double? = null
         val scalePatterns = listOf(
@@ -156,7 +189,7 @@ object MouzaN01Extensions {
             Regex("""1\s*:\s*792|80\s*(?:"|''|in|inch|ইঞ্চি|")\s*=\s*1\s*(?:mile|মাইল)|৮০\s*"?\s*=\s*১\s*মাইল""", RegexOption.IGNORE_CASE) to (66.0 to "80\" = 1 Mile (1:792)")
         )
         for ((rx, pair) in scalePatterns) {
-            if (rx.containsMatchIn(utf8Text)) {
+            if (rx.containsMatchIn(scaleSearchSnippet)) {
                 suggestedFpi = pair.first
                 detectedScaleLabel = pair.second
                 break
@@ -544,7 +577,19 @@ object MouzaN01Extensions {
                 style = Paint.Style.STROKE
                 strokeWidth = 1.5f
             }
-            c2.drawColor(Color.parseColor("#FAF6EB"))
+            val p2Cfg = com.example.ui.components.VintagePaperRenderer.defaultConfig.let { cfg ->
+                if (cfg.enabled && cfg.preset != com.example.model.PaperPreset.CLEAN_WHITE) {
+                    cfg.copy(preset = com.example.model.PaperPreset.TORN_BLANK_PARCHMENT)
+                } else cfg
+            }
+            com.example.ui.components.VintagePaperRenderer.drawAgedStampPaperBackground(
+                canvas = c2,
+                w = 595,
+                h = 842,
+                showStampCrest = false,
+                config = p2Cfg,
+                showLegalDisclaimer = false
+            )
             var y = 46f
             c2.drawText("দাগভিত্তিক পরিমাপ তালিকা (Parcel Schedule)", 36f, y, headerPaint)
             y += 18f
@@ -622,6 +667,15 @@ object MouzaN01Extensions {
                 pages.forEach { if (!it.isRecycled) it.recycle() }
             }
         }
+        runCatching {
+            ExportStreamWriter.saveBinaryFileToDownloadsWithResult(
+                context = context,
+                bytes = outFile.readBytes(),
+                fileName = outFile.name,
+                mimeType = "application/pdf",
+                subFolder = "BhumiSebaDigital"
+            )
+        }
         return outFile
     }
 
@@ -645,6 +699,109 @@ object MouzaN01Extensions {
             val bytes = ExportStreamWriter.encodeBitmapsAsPortablePdfBytes(listOf(cleanedBmp))
             FileOutputStream(file).use { it.write(bytes) }
         }
+        runCatching {
+            ExportStreamWriter.saveBinaryFileToDownloadsWithResult(
+                context = context,
+                bytes = file.readBytes(),
+                fileName = file.name,
+                mimeType = "application/pdf",
+                subFolder = "BhumiSebaDigital"
+            )
+        }
         return file
+    }
+
+    /** N01: Export formatted Parcel Schedule Table as PDF saved visibly to Downloads */
+    fun exportParcelTablePdf(
+        context: Context,
+        rows: List<ParcelTableRow>,
+        title: String,
+        settings: GlobalSurveySettings,
+        surveyorProfile: SurveyorProfile
+    ): PngExporter.ExportResult {
+        val w = 1240
+        val h = maxOf(1754, 480 + rows.size * 52)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.parseColor("#FAF3DE"))
+
+        val headerP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F5B48")
+            textSize = 32f
+            isFakeBoldText = true
+        }
+        val subP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#3E554D")
+            textSize = 20f
+        }
+        val bodyP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1D1A14")
+            textSize = 20f
+        }
+        val lineP = Paint().apply {
+            color = Color.parseColor("#8C7A5B")
+            strokeWidth = 2f
+        }
+
+        var y = 84f
+        canvas.drawText("দাগভিত্তিক পরিমাপ তালিকা (Parcel Schedule)", 60f, y, headerP)
+        y += 38f
+        canvas.drawText(
+            "নকশা: ${title.take(40)}  |  একক: ${settings.activePreset().nameBn}  |  সার্ভেয়ার: ${surveyorProfile.name}",
+            60f,
+            y,
+            subP
+        )
+        y += 28f
+        canvas.drawLine(60f, y, w - 60f, y, lineP)
+        y += 34f
+
+        bodyP.isFakeBoldText = true
+        canvas.drawText("দাগ নং", 64f, y, bodyP)
+        canvas.drawText("খতিয়ান", 210f, y, bodyP)
+        canvas.drawText("শতাংশ (±)", 360f, y, bodyP)
+        canvas.drawText("কাঠা", 570f, y, bodyP)
+        canvas.drawText("বর্গফুট", 700f, y, bodyP)
+        canvas.drawText("পরিসীমা", 880f, y, bodyP)
+        canvas.drawText("মন্তব্য", 1040f, y, bodyP)
+        y += 16f
+        canvas.drawLine(60f, y, w - 60f, y, lineP)
+        y += 34f
+        bodyP.isFakeBoldText = false
+
+        rows.forEach { r ->
+            val dagTxt = r.dagNumber.ifBlank { "#${r.plotId}" }.take(10)
+            canvas.drawText(dagTxt, 64f, y, bodyP)
+            canvas.drawText(r.khatianNumber.ifBlank { "-" }.take(8), 210f, y, bodyP)
+            canvas.drawText(String.format(Locale.US, "%.3f (±%.2f)", r.decimal, r.errorDecimal), 360f, y, bodyP)
+            canvas.drawText(String.format(Locale.US, "%.3f", r.katha), 570f, y, bodyP)
+            canvas.drawText(String.format(Locale.US, "%.1f", r.sqFeet), 700f, y, bodyP)
+            canvas.drawText(String.format(Locale.US, "%.1f'", r.perimeterFt), 880f, y, bodyP)
+            canvas.drawText((if (r.isRoad) "[রাস্তা] " else "") + r.remarks.take(12), 1040f, y, bodyP)
+            y += 46f
+        }
+
+        val usable = rows.filterNot { it.isRoad }
+        y += 12f
+        canvas.drawLine(60f, y, w - 60f, y, lineP)
+        y += 42f
+        canvas.drawText(
+            String.format(
+                Locale.US,
+                "মোট ব্যবহারযোগ্য জমি (${usable.size}টি দাগ): %.3f শতক • %.3f কাঠা • %.1f ব.ফু.",
+                usable.sumOf { it.decimal }, usable.sumOf { it.katha }, usable.sumOf { it.sqFeet }
+            ),
+            60f,
+            y,
+            headerP.apply { textSize = 24f }
+        )
+        canvas.drawText(
+            "ব্যক্তিগত ব্যবহারের কপি — সরকারি রেজিস্টার/রেকর্ড নয়; নিবন্ধিত দলিল/সরকারি পর্চাই আইনত গ্রাহ্য",
+            60f,
+            h - 48f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B1E1E"); textSize = 18f }
+        )
+
+        return ExportStreamWriter.savePdfBitmap(context, bmp, "Parcel_Schedule_${System.currentTimeMillis()}")
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,9 @@ import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.TealSecondary
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 
@@ -75,6 +79,7 @@ fun AcLandOfficeWorkbenchScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val masterRepo = remember(context) { MasterCadRepository.getInstance(context) }
     val expRepo = remember(context) { ExpansionRepository.getInstance(context) }
     val appPrefs = remember(context) { AppPreferences(context) }
@@ -505,17 +510,23 @@ fun AcLandOfficeWorkbenchScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(
                                         onClick = {
-                                            val bmp = KhatianProEngine.renderDemarcationCompareBitmap(overlapReport)
-                                            val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Demarcation_Report_${System.currentTimeMillis()}")
-                                            toast = "ডিমার্কেশন সনদ PDF: ${res.displayPath}"
+                                            val rep = overlapReport
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = KhatianProEngine.renderDemarcationCompareBitmap(rep)
+                                                val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Demarcation_Report_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "ডিমার্কেশন সনদ PDF: ${res.displayPath}" }
+                                            }
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) { Text("ডিমার্কেশন PDF") }
                                     Button(
                                         onClick = {
-                                            val bmp = KhatianProEngine.renderDemarcationCompareBitmap(overlapReport)
-                                            val res = ExportStreamWriter.savePngBitmap(context, bmp, "Demarcation_Report_${System.currentTimeMillis()}")
-                                            toast = "ডিমার্কেশন সনদ PNG: ${res.displayPath}"
+                                            val rep = overlapReport
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = KhatianProEngine.renderDemarcationCompareBitmap(rep)
+                                                val res = ExportStreamWriter.savePngBitmap(context, bmp, "Demarcation_Report_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "ডিমার্কেশন সনদ PNG: ${res.displayPath}" }
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                         modifier = Modifier.weight(1f)
@@ -590,12 +601,15 @@ fun AcLandOfficeWorkbenchScreen(
                                     ) { Text("রেজিস্টারে যোগ করুন") }
                                     OutlinedButton(
                                         onClick = {
-                                            val rows = masterSnap.unionRegisters.map {
-                                                listOf(it.kind.titleBn, it.refNo, it.mouza, it.khatianDag, it.personName, it.amountOrArea, it.status)
+                                            val regs = masterSnap.unionRegisters
+                                            scope.launch(Dispatchers.IO) {
+                                                val rows = regs.map {
+                                                    listOf(it.kind.titleBn, it.refNo, it.mouza, it.khatianDag, it.personName, it.amountOrArea, it.status)
+                                                }
+                                                val xlsx = UniversalExportEngine.buildXlsxBytes("UnionRegisters", listOf("Register", "Ref", "Mouza", "KhatianDag", "Person", "AmountArea", "Status"), rows)
+                                                val res = DocumentAndReportEngine.saveBinaryDocument(context, "Union_Registers_${System.currentTimeMillis()}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsx)
+                                                withContext(Dispatchers.Main) { toast = "XLSX সেভ: ${res.displayPath}" }
                                             }
-                                            val xlsx = UniversalExportEngine.buildXlsxBytes("UnionRegisters", listOf("Register", "Ref", "Mouza", "KhatianDag", "Person", "AmountArea", "Status"), rows)
-                                            val res = DocumentAndReportEngine.saveBinaryDocument(context, "Union_Registers_${System.currentTimeMillis()}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsx)
-                                            toast = "XLSX সেভ: ${res.displayPath}"
                                         },
                                         modifier = Modifier.weight(0.75f)
                                     ) { Text("XLSX") }
@@ -773,19 +787,43 @@ fun AcLandOfficeWorkbenchScreen(
                                     Text(regReportText, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Serif, color = Color(0xFF2B1C10))
                                 }
 
-                                OutlinedButton(
-                                    onClick = {
-                                        val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
-                                            title = "সাব-রেজিস্ট্রি ফি ও দলিল চেকলিস্ট",
-                                            stampValueLabel = deedCategories[selectedDeedCatIdx],
-                                            serialTag = "SUB-REG-2026",
-                                            bodyText = regReportText
-                                        )
-                                        val res = ExportStreamWriter.savePdfBitmap(context, bmp, "SubRegistry_Checklist_${System.currentTimeMillis()}")
-                                        toast = "PDF সেভ: ${res.displayPath}"
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("সাব-রেজিস্ট্রি ফি চেকলিস্ট PDF সেভ করুন") }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val cat = deedCategories[selectedDeedCatIdx]
+                                            val txt = regReportText
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
+                                                    title = "সাব-রেজিস্ট্রি ফি ও দলিল চেকলিস্ট",
+                                                    stampValueLabel = cat,
+                                                    serialTag = "SUB-REG-2026",
+                                                    bodyText = txt
+                                                )
+                                                val res = ExportStreamWriter.savePdfBitmap(context, bmp, "SubRegistry_Checklist_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "PDF সেভ: ${res.displayPath}" }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("চেকলিস্ট PDF") }
+                                    Button(
+                                        onClick = {
+                                            val cat = deedCategories[selectedDeedCatIdx]
+                                            val txt = regReportText
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
+                                                    title = "সাব-রেজিস্ট্রি ফি ও দলিল চেকলিস্ট",
+                                                    stampValueLabel = cat,
+                                                    serialTag = "SUB-REG-2026",
+                                                    bodyText = txt
+                                                )
+                                                val res = ExportStreamWriter.savePngBitmap(context, bmp, "SubRegistry_Checklist_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "PNG সেভ: ${res.displayPath}" }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("চেকলিস্ট PNG") }
+                                }
                             }
                         }
                     }

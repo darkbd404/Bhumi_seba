@@ -465,6 +465,8 @@ fun MouzaParcelTableDialog(
     onExportCsv: () -> Unit,
     onExportAccuracyPdf: () -> Unit,
     onExportAnnotatedPdf: () -> Unit,
+    onExportTablePdf: () -> Unit = {},
+    onExportSharePackZip: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var search by remember { mutableStateOf("") }
@@ -563,20 +565,46 @@ fun MouzaParcelTableDialog(
                     }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = onExportCsv, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                        Text("CSV", maxLines = 1)
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = onExportCsv,
+                            modifier = Modifier.weight(1f).testTag("export_parcel_csv_btn"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("CSV", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onExportAccuracyPdf,
+                            modifier = Modifier.weight(1f).testTag("export_accuracy_pdf_btn"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("± ত্রুটি PDF", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onExportTablePdf,
+                            modifier = Modifier.weight(1f).testTag("export_parcel_table_pdf_btn"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("টেবিল PDF", maxLines = 1)
+                        }
                     }
-                    OutlinedButton(onClick = onExportAccuracyPdf, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                        Text("± ত্রুটি PDF", maxLines = 1)
-                    }
-                    Button(
-                        onClick = onExportAnnotatedPdf,
-                        modifier = Modifier.weight(1.3f).testTag("export_annotated_pdf_btn"),
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("অ্যানোটেটেড PDF", maxLines = 1)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = onExportAnnotatedPdf,
+                            modifier = Modifier.weight(1.2f).testTag("export_annotated_pdf_btn"),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("অ্যানোটেটেড PDF", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onExportSharePackZip,
+                            modifier = Modifier.weight(1f).testTag("export_share_pack_zip_btn"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("শেয়ার প্যাক ZIP", maxLines = 1)
+                        }
                     }
                 }
             }

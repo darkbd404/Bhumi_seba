@@ -525,8 +525,19 @@ object GeometryAndAccuracyEngine {
         val file = outFile ?: File(dir, "Accuracy_Report_${System.currentTimeMillis()}.pdf")
 
         fun drawAccuracyPage(c: Canvas) {
-            val bg = Paint().apply { color = Color.parseColor("#FAF6EC") }
-            c.drawRect(0f, 0f, 595f, 842f, bg)
+            val accCfg = com.example.ui.components.VintagePaperRenderer.defaultConfig.let { cfg ->
+                if (cfg.enabled && cfg.preset != com.example.model.PaperPreset.CLEAN_WHITE) {
+                    cfg.copy(preset = com.example.model.PaperPreset.TORN_BLANK_PARCHMENT)
+                } else cfg
+            }
+            com.example.ui.components.VintagePaperRenderer.drawAgedStampPaperBackground(
+                canvas = c,
+                w = 595,
+                h = 842,
+                showStampCrest = false,
+                config = accCfg,
+                showLegalDisclaimer = false
+            )
 
             val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#0F5B48")
@@ -622,6 +633,16 @@ object GeometryAndAccuracyEngine {
                 FileOutputStream(file).use { it.write(bytes) }
             } finally {
                 if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+        runCatching {
+            if (file.exists() && file.length() > 0) {
+                ExportStreamWriter.saveBinaryFileToDownloadsWithResult(
+                    context = context,
+                    bytes = file.readBytes(),
+                    fileName = file.name,
+                    mimeType = "application/pdf"
+                )
             }
         }
         return file

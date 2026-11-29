@@ -378,6 +378,26 @@ object MouzaPdfEngine {
         ultraHd = ultraHd
     )
 
+    private fun pruneRenderCache(cacheDir: File, maxFiles: Int = 20) {
+        val files = cacheDir.listFiles() ?: return
+        if (files.size <= maxFiles) return
+        files.sortedBy { it.lastModified() }.take(files.size - maxFiles).forEach {
+            runCatching { it.delete() }
+        }
+    }
+
+    private fun readDimsSidecar(dimsFile: File): Pair<Int, Int>? {
+        if (!dimsFile.exists()) return null
+        return runCatching {
+            val parts = dimsFile.readText().trim().split(',')
+            if (parts.size == 2) {
+                val w = parts[0].toIntOrNull() ?: return@runCatching null
+                val h = parts[1].toIntOrNull() ?: return@runCatching null
+                if (w > 0 && h > 0) w to h else null
+            } else null
+        }.getOrNull()
+    }
+
     suspend fun renderBaseDocument(
         context: Context,
         docFile: File,
@@ -387,7 +407,66 @@ object MouzaPdfEngine {
         renderDpi: Int = 300
     ): RenderedPageResult = withContext(Dispatchers.Default) {
         if (isPdf) {
-            renderMutex.withLock {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val isLowRam = am?.isLowRamDevice == true
+            val dpiMaxDim = when (renderDpi) {
+                150 -> 1450
+                600 -> if (isLowRam) 2200 else 3600
+                else -> if (isLowRam) 1800 else 2800
+            }
+            val targetMaxDim = if (ultraHd) dpiMaxDim else 900
+
+            val renderCacheDir = File(context.cacheDir, "mouza_render_cache").apply { mkdirs() }
+            val hdKey = "${docFile.name}_${docFile.length()}_p${pageIndex}_d${dpiMaxDim}"
+            val hdCacheFile = File(renderCacheDir, "$hdKey.webp")
+            val hdDimsFile = File(renderCacheDir, "$hdKey.dims")
+            val cacheKey = "${docFile.name}_${docFile.length()}_p${pageIndex}_d${targetMaxDim}"
+            val cacheFile = File(renderCacheDir, "$cacheKey.webp")
+            val dimsFile = File(renderCacheDir, "$cacheKey.dims")
+
+            // Fast-path cache check BEFORE acquiring renderMutex or opening PdfRenderer
+            val targetDims = readDimsSidecar(dimsFile)
+            if (targetDims != null && cacheFile.exists() && cacheFile.length() > 512L) {
+                val cached = BitmapFactory.decodeFile(cacheFile.absolutePath)
+                if (cached != null) {
+                    cacheFile.setLastModified(System.currentTimeMillis())
+                    return@withContext RenderedPageResult(
+                        bitmap = cached,
+                        pdfPageWidthPts = targetDims.first,
+                        pdfPageHeightPts = targetDims.second,
+                        isPreview = !ultraHd
+                    )
+                }
+            }
+            if (!ultraHd) {
+                val hdDims = readDimsSidecar(hdDimsFile)
+                if (hdDims != null && hdCacheFile.exists() && hdCacheFile.length() > 512L) {
+                    val sampleOpts = BitmapFactory.Options().apply {
+                        inSampleSize = 2
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    val sampled = BitmapFactory.decodeFile(hdCacheFile.absolutePath, sampleOpts)
+                    if (sampled != null) {
+                        return@withContext RenderedPageResult(
+                            bitmap = sampled,
+                            pdfPageWidthPts = hdDims.first,
+                            pdfPageHeightPts = hdDims.second,
+                            isPreview = true
+                        )
+                    }
+                }
+            }
+
+            val renderedTriple = renderMutex.withLock {
+                // Re-check inside lock in case a concurrent render just finished it
+                val lockedDims = readDimsSidecar(dimsFile)
+                if (lockedDims != null && cacheFile.exists() && cacheFile.length() > 512L) {
+                    val cached = BitmapFactory.decodeFile(cacheFile.absolutePath)
+                    if (cached != null) {
+                        return@withLock Triple(cached, lockedDims.first, lockedDims.second) to true
+                    }
+                }
+
                 val pfd = ParcelFileDescriptor.open(docFile, ParcelFileDescriptor.MODE_READ_ONLY)
                 val renderer = PdfRenderer(pfd)
                 val safePageIdx = pageIndex.coerceIn(0, renderer.pageCount - 1)
@@ -395,15 +474,6 @@ object MouzaPdfEngine {
 
                 val pagePtsW = page.width
                 val pagePtsH = page.height
-
-                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-                val isLowRam = am?.isLowRamDevice == true
-                val dpiMaxDim = when (renderDpi) {
-                    150 -> 1450
-                    600 -> if (isLowRam) 2200 else 3600
-                    else -> if (isLowRam) 1800 else 2800
-                }
-                val targetMaxDim = if (ultraHd) dpiMaxDim else 1400
 
                 val aspect = pagePtsW.toFloat() / pagePtsH.toFloat().coerceAtLeast(1f)
                 val outW: Int
@@ -429,19 +499,43 @@ object MouzaPdfEngine {
                 renderer.close()
                 pfd.close()
 
-                RenderedPageResult(
-                    bitmap = bitmap,
-                    pdfPageWidthPts = pagePtsW,
-                    pdfPageHeightPts = pagePtsH,
-                    isPreview = !ultraHd
-                )
+                Triple(bitmap, pagePtsW, pagePtsH) to false
             }
+
+            val (triple, fromCache) = renderedTriple
+            val (bitmap, pagePtsW, pagePtsH) = triple
+
+            // Write disk cache ONLY for HD renders and OUTSIDE renderMutex so UI preview & viewport tiles aren't blocked
+            if (!fromCache && ultraHd) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        FileOutputStream(cacheFile).use { fos ->
+                            val fmt = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                                Bitmap.CompressFormat.WEBP_LOSSY
+                            } else {
+                                @Suppress("DEPRECATION")
+                                Bitmap.CompressFormat.WEBP
+                            }
+                            bitmap.compress(fmt, 88, fos)
+                        }
+                        dimsFile.writeText("$pagePtsW,$pagePtsH")
+                        pruneRenderCache(renderCacheDir)
+                    }
+                }
+            }
+
+            RenderedPageResult(
+                bitmap = bitmap,
+                pdfPageWidthPts = pagePtsW,
+                pdfPageHeightPts = pagePtsH,
+                isPreview = !ultraHd
+            )
         } else {
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(docFile.absolutePath, boundsOpts)
             val srcW = boundsOpts.outWidth.coerceAtLeast(100)
             val srcH = boundsOpts.outHeight.coerceAtLeast(100)
-            val maxDim = if (ultraHd) 3200 else 1200
+            val maxDim = if (ultraHd) 3200 else 900
             var sample = 1
             while (max(srcW, srcH) / sample > maxDim) {
                 sample *= 2
@@ -462,6 +556,54 @@ object MouzaPdfEngine {
                 isPreview = !ultraHd
             )
         }
+    }
+
+    suspend fun renderPageThumbnail(
+        context: Context,
+        docFile: File,
+        isPdf: Boolean,
+        pageIndex: Int,
+        maxWidth: Int = 160
+    ): Bitmap? = withContext(Dispatchers.Default) {
+        if (!isPdf || !docFile.exists()) return@withContext null
+        val renderCacheDir = File(context.cacheDir, "mouza_render_cache").apply { mkdirs() }
+        val thumbFile = File(renderCacheDir, "thumb_${docFile.name}_${docFile.length()}_p${pageIndex}.webp")
+        if (thumbFile.exists() && thumbFile.length() > 128L) {
+            BitmapFactory.decodeFile(thumbFile.absolutePath)?.let { return@withContext it }
+        }
+        val bmp = renderMutex.withLock {
+            runCatching {
+                val pfd = ParcelFileDescriptor.open(docFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                val renderer = PdfRenderer(pfd)
+                val safeIdx = pageIndex.coerceIn(0, renderer.pageCount - 1)
+                val page = renderer.openPage(safeIdx)
+                val aspect = page.width.toFloat() / page.height.toFloat().coerceAtLeast(1f)
+                val w = maxWidth.coerceIn(64, 240)
+                val h = (w / aspect).roundToInt().coerceIn(64, 320)
+                val rendered = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                Canvas(rendered).drawColor(Color.WHITE)
+                page.render(rendered, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                page.close()
+                renderer.close()
+                pfd.close()
+                rendered
+            }.getOrNull()
+        } ?: return@withContext null
+
+        withContext(Dispatchers.IO) {
+            runCatching {
+                FileOutputStream(thumbFile).use { fos ->
+                    val fmt = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        Bitmap.CompressFormat.WEBP_LOSSY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        Bitmap.CompressFormat.WEBP
+                    }
+                    bmp.compress(fmt, 80, fos)
+                }
+            }
+        }
+        bmp
     }
 
     internal fun hasInkPixels(bitmap: Bitmap): Boolean {

@@ -37,11 +37,39 @@ data class ScaleCalibrationProfile(
 )
 
 @Serializable
+enum class PaperPreset(val labelBn: String, val badgeBn: String) {
+    TORN_100_STAMP("১০০৳ ছেঁড়া স্ট্যাম্প", "১০০ টাকা পুরাতন স্ট্যাম্প"),
+    TORN_BLANK_PARCHMENT("ছেঁড়া পুরাতন খালি কাগজ", "পুরাতন খালি দলিল কাগজ"),
+    TORN_KHATIAN_FORM("পুরাতন খতিয়ান ফরম", "প্রাচীন খতিয়ান শৈলী"),
+    CS_SA_LEDGER("সিএস / এসএ লেজার", "ব্রিটিশ-পাক লেজার শৈলী"),
+    BRITISH_PAK_DEED("ব্রিটিশ/পাক আমলের দলিল", "ঐতিহাসিক প্রাচীন নথি"),
+    BURNT_DARK_ARCHIVE("অতি-পুরাতন পোড়া আর্কাইভ", "জীর্ণ-পোড়া আর্কাইভ কাগজ"),
+    CLEAN_WHITE("পরিষ্কার সাদা কপি", "পরিষ্কার প্রিন্ট শৈলী")
+}
+
+@Serializable
+data class PaperEngineConfig(
+    val preset: PaperPreset = PaperPreset.TORN_100_STAMP,
+    val enabled: Boolean = true,
+    val tearIntensity: Float = 0.72f,
+    val foldIntensity: Float = 0.65f,
+    val stainIntensity: Float = 0.58f,
+    val pinholeIntensity: Float = 0.35f,
+    val vignetteIntensity: Float = 0.55f,
+    val inkAgingIntensity: Float = 0.65f,
+    val seed: Int = 1947,
+    val readabilityGuard: Boolean = true,
+    val saveCleanCopyAlongside: Boolean = false,
+    val customSealUri: String? = null
+)
+
+@Serializable
 data class GlobalSurveySettings(
     val useBanglaDigits: Boolean = true,
     val decimalPrecision: Int = 2,
     val preferredAreaUnit: String = "DECIMAL", // DECIMAL, KATHA, SQ_FT, BIGHA, KANI
     val defaultOldPaper: Boolean = true,
+    val paperEngine: PaperEngineConfig = PaperEngineConfig(),
     val confidenceHighMaxErrPct: Double = 1.5,
     val confidenceMedMaxErrPct: Double = 4.0,
     val activeUnitPresetId: String = "preset_std_bd",

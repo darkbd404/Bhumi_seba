@@ -165,6 +165,7 @@ import com.example.ui.screens.SurfaceRoadAndFieldCadScreen
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.screens.UniversalArchiveExportScreen
 import com.example.ui.screens.WorkstationHubScreen
+import com.example.ui.components.VintagePaperRenderer
 import com.example.ui.theme.BhumiSurveyTheme
 import com.example.ui.theme.LocalNeuPalette
 import kotlinx.coroutines.launch
@@ -183,6 +184,7 @@ class MainActivity : ComponentActivity() {
 
         // STEP 1: Mandatory App Check configuration with launch intent before UI/ViewModels
         configureAppCheck(this, intent)
+        VintagePaperRenderer.init(applicationContext)
 
         enableEdgeToEdge()
 
@@ -199,6 +201,12 @@ class MainActivity : ComponentActivity() {
             val surveyorProfile by prefs.surveyorProfileFlow.collectAsStateWithLifecycle(initialValue = SurveyorProfile())
             val pinnedToolIds by prefs.pinnedToolIdsFlow.collectAsStateWithLifecycle(initialValue = AppPreferences.DEFAULT_PINNED_TOOL_IDS)
             val globalSettings by prefs.globalSettingsFlow.collectAsStateWithLifecycle(initialValue = GlobalSurveySettings())
+
+            androidx.compose.runtime.LaunchedEffect(globalSettings) {
+                VintagePaperRenderer.defaultConfig = globalSettings.paperEngine.copy(
+                    enabled = globalSettings.defaultOldPaper && globalSettings.paperEngine.enabled
+                )
+            }
 
             BhumiSurveyTheme(darkTheme = isDarkMode) {
                 BhumiSurveyApp(

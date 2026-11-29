@@ -114,11 +114,17 @@ object KhatianSheetExporter {
 
         val bmp = Bitmap.createBitmap(sheetW, sheetH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+        val khatianCfg = com.example.ui.components.VintagePaperRenderer.defaultConfig.let { cfg ->
+            if (cfg.enabled && cfg.preset != com.example.model.PaperPreset.CLEAN_WHITE) {
+                cfg.copy(preset = com.example.model.PaperPreset.TORN_BLANK_PARCHMENT)
+            } else cfg
+        }
         com.example.ui.components.VintagePaperRenderer.drawAgedStampPaperBackground(
             canvas = canvas,
             w = sheetW,
             h = sheetH,
-            showStampCrest = false
+            showStampCrest = false,
+            config = khatianCfg
         )
 
         // Subtle Diagonal Watermark

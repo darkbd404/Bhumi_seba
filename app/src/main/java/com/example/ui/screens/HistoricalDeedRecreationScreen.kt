@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,9 @@ import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.TealSecondary
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 @Composable
@@ -72,6 +76,7 @@ fun HistoricalDeedRecreationScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember(context) { MasterCadRepository.getInstance(context) }
     val snap by repo.snapshot.collectAsStateWithLifecycle()
 
@@ -379,14 +384,18 @@ fun HistoricalDeedRecreationScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
-                                        title = record.title,
-                                        stampValueLabel = record.stampValueLabel,
-                                        serialTag = "দলিল-${record.deedNumber.ifBlank { "DRAFT" }}",
-                                        bodyText = activeOutputText
-                                    )
-                                    val res = ExportStreamWriter.savePngBitmap(context, bmp, "Vintage_Deed_${System.currentTimeMillis()}")
-                                    toast = "ভিন্টেজ PNG সেভ: ${res.displayPath}"
+                                    val rec = record
+                                    val body = activeOutputText
+                                    scope.launch(Dispatchers.IO) {
+                                        val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
+                                            title = rec.title,
+                                            stampValueLabel = rec.stampValueLabel,
+                                            serialTag = "দলিল-${rec.deedNumber.ifBlank { "DRAFT" }}",
+                                            bodyText = body
+                                        )
+                                        val res = ExportStreamWriter.savePngBitmap(context, bmp, "Vintage_Deed_${System.currentTimeMillis()}")
+                                        withContext(Dispatchers.Main) { toast = "ভিন্টেজ PNG সেভ: ${res.displayPath}" }
+                                    }
                                 },
                                 modifier = Modifier.weight(1f).testTag("hist_png_btn")
                             ) {
@@ -394,14 +403,18 @@ fun HistoricalDeedRecreationScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
-                                        title = record.title,
-                                        stampValueLabel = record.stampValueLabel,
-                                        serialTag = "দলিল-${record.deedNumber.ifBlank { "DRAFT" }}",
-                                        bodyText = activeOutputText
-                                    )
-                                    val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Vintage_Deed_${System.currentTimeMillis()}")
-                                    toast = "ভিন্টেজ PDF সেভ: ${res.displayPath}"
+                                    val rec = record
+                                    val body = activeOutputText
+                                    scope.launch(Dispatchers.IO) {
+                                        val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
+                                            title = rec.title,
+                                            stampValueLabel = rec.stampValueLabel,
+                                            serialTag = "দলিল-${rec.deedNumber.ifBlank { "DRAFT" }}",
+                                            bodyText = body
+                                        )
+                                        val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Vintage_Deed_${System.currentTimeMillis()}")
+                                        withContext(Dispatchers.Main) { toast = "ভিন্টেজ PDF সেভ: ${res.displayPath}" }
+                                    }
                                 },
                                 modifier = Modifier.weight(1f).testTag("hist_pdf_btn")
                             ) {
@@ -409,14 +422,18 @@ fun HistoricalDeedRecreationScreen(
                             }
                             Button(
                                 onClick = {
-                                    val bytes = DocumentAndReportEngine.buildDocxBytes(record.title, activeOutputText)
-                                    val res = DocumentAndReportEngine.saveBinaryDocument(
-                                        context,
-                                        "Historical_Deed_${System.currentTimeMillis()}.docx",
-                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                        bytes
-                                    )
-                                    toast = "DOCX সেভ: ${res.displayPath}"
+                                    val titleCopy = record.title
+                                    val body = activeOutputText
+                                    scope.launch(Dispatchers.IO) {
+                                        val bytes = DocumentAndReportEngine.buildDocxBytes(titleCopy, body)
+                                        val res = DocumentAndReportEngine.saveBinaryDocument(
+                                            context,
+                                            "Historical_Deed_${System.currentTimeMillis()}.docx",
+                                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                            bytes
+                                        )
+                                        withContext(Dispatchers.Main) { toast = "DOCX সেভ: ${res.displayPath}" }
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
                                 modifier = Modifier.weight(1f).testTag("hist_docx_btn")

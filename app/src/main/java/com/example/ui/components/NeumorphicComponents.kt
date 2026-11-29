@@ -356,11 +356,35 @@ fun ExitConfirmationDialog(
 fun BottomSwipeToastBanner(
     message: String?,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val lastArtifact by com.example.engine.ExportStreamWriter.lastExport.collectAsStateWithLifecycle()
+    val freshArtifact = remember(message, lastArtifact) {
+        val art = lastArtifact
+        val msg = message.orEmpty()
+        val isExportMsg = msg.contains("সেভ") || msg.contains("সংরক্ষিত") || msg.contains("তৈরি") ||
+            msg.contains("PDF", true) || msg.contains("PNG", true) || msg.contains("DOCX", true) ||
+            msg.contains("ZIP", true) || msg.contains("CSV", true) || msg.contains("KMZ", true)
+        if (art != null && art.uri != null && isExportMsg && (System.currentTimeMillis() - art.timestampMillis) <= 5000L) {
+            art
+        } else null
+    }
+    val effectiveActionLabel = actionLabel ?: if (freshArtifact != null) "খুলুন" else null
+    val effectiveAction: (() -> Unit)? = onAction ?: freshArtifact?.let { art ->
+        {
+            art.uri?.let { u ->
+                com.example.engine.ExportStreamWriter.openExportedUri(context, u, art.mimeType)
+            }
+            Unit
+        }
+    }
+
     LaunchedEffect(message) {
         if (!message.isNullOrBlank()) {
-            delay(2200)
+            delay(if (effectiveAction != null) 4200L else 2400L)
             onDismiss()
         }
     }
@@ -414,6 +438,27 @@ fun BottomSwipeToastBanner(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (effectiveActionLabel != null && effectiveAction != null) {
+                Surface(
+                    color = Color(0xFF4CE0A8),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            effectiveAction.invoke()
+                            onDismiss()
+                        }
+                        .testTag("toast_open_exported_file")
+                ) {
+                    Text(
+                        text = effectiveActionLabel,
+                        color = Color(0xFF0B221D),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = "Dismiss",

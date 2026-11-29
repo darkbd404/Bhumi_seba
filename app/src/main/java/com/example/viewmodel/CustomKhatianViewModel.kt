@@ -389,23 +389,17 @@ class CustomKhatianViewModel(application: Application) : AndroidViewModel(applic
                     uri = uri,
                     fileName = displayName,
                     mimeType = mime,
-                    storageDirName = "active_work_docs",
-                    cachePrefix = "active_ref_khatian_"
+                    storageDirName = "saved_khatian_refs",
+                    cachePrefix = "ref_kh_"
                 )
-                val savedDir = File(appContext.filesDir, "saved_khatian_refs").apply { mkdirs() }
-                val dest = withContext(Dispatchers.IO) {
-                    val ext = info.tempFile.extension.ifBlank { if (info.isPdf) "pdf" else "png" }
-                    val target = File(savedDir, "ref_kh_${System.currentTimeMillis()}.$ext")
-                    info.tempFile.copyTo(target, overwrite = true)
-                    target
-                }
+                val dest = info.tempFile
                 activeRefFile = dest
                 activeRefIsPdf = info.isPdf
-                val rendered = MouzaPdfEngine.renderBaseDocument(appContext, dest, info.isPdf, 0, ultraHd = true)
+                val fastRendered = MouzaPdfEngine.renderBaseDocument(appContext, dest, info.isPdf, 0, ultraHd = false)
                 _uiState.update { st ->
                     st.copy(
                         isLoadingReference = false,
-                        referenceBitmap = rendered.bitmap,
+                        referenceBitmap = fastRendered.bitmap,
                         referencePageCount = info.pageCount,
                         referenceCurrentPage = 0,
                         document = st.document.copy(
@@ -415,6 +409,16 @@ class CustomKhatianViewModel(application: Application) : AndroidViewModel(applic
                         ),
                         statusMessage = "অরিজিনাল খতিয়ান ওপেন হয়েছে — দেখে দেখে নিচে তথ্য লিখুন"
                     )
+                }
+                val hdRendered = runCatching {
+                    MouzaPdfEngine.renderBaseDocument(appContext, dest, info.isPdf, 0, ultraHd = true)
+                }.getOrNull()
+                if (hdRendered != null) {
+                    _uiState.update { st ->
+                        if (st.referenceCurrentPage == 0 && activeRefFile?.absolutePath == dest.absolutePath) {
+                            st.copy(referenceBitmap = hdRendered.bitmap)
+                        } else st
+                    }
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -433,7 +437,7 @@ class CustomKhatianViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingReference = true) }
             runCatching {
-                MouzaPdfEngine.renderBaseDocument(appContext, file, true, pageIndex, ultraHd = true)
+                MouzaPdfEngine.renderBaseDocument(appContext, file, true, pageIndex, ultraHd = false)
             }.onSuccess { rendered ->
                 _uiState.update {
                     it.copy(
@@ -441,6 +445,16 @@ class CustomKhatianViewModel(application: Application) : AndroidViewModel(applic
                         referenceCurrentPage = pageIndex,
                         referenceBitmap = rendered.bitmap
                     )
+                }
+                val hd = runCatching {
+                    MouzaPdfEngine.renderBaseDocument(appContext, file, true, pageIndex, ultraHd = true)
+                }.getOrNull()
+                if (hd != null) {
+                    _uiState.update { st ->
+                        if (st.referenceCurrentPage == pageIndex && activeRefFile?.absolutePath == file.absolutePath) {
+                            st.copy(referenceBitmap = hd.bitmap)
+                        } else st
+                    }
                 }
             }.onFailure {
                 _uiState.update { it.copy(isLoadingReference = false) }

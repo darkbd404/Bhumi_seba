@@ -231,7 +231,8 @@ enum class DeedTemplateType(val titleBn: String, val titleEn: String) {
     SURVEY_CONTRACT("জরিপ / আমিন চুক্তিপত্র", "Surveyor Appointment Contract"),
     LAND_SCHEDULE("জমির তফসিল ও চৌহদ্দি", "Land Schedule & Boundaries"),
     INHERITANCE_STATEMENT("ওয়ারিশ সম্পত্তি বণ্টন বিবরণী", "Inheritance Distribution Statement"),
-    SETTLEMENT_AGREEMENT("আপস-মীমাংসা চুক্তিপত্র", "Settlement Agreement Draft")
+    SETTLEMENT_AGREEMENT("আপস-মীমাংসা চুক্তিপত্র", "Settlement Agreement Draft"),
+    CUSTOM_BLANK("কাস্টম খালি দলিল / নথি", "Custom Blank Document")
 }
 
 @Serializable
@@ -266,7 +267,10 @@ data class DeedDraftDocument(
     val witness1: String = "",
     val witness2: String = "",
     val deedDate: String = "",
+    val bangabdaDate: String = "",
+    val customFieldsText: String = "",
     val customNotes: String = "",
+    val paperConfig: PaperEngineConfig? = null,
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 

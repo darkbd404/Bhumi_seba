@@ -250,7 +250,18 @@ object UniversalExportEngine {
         }
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        c.drawColor(Color.WHITE)
+        val cfg = com.example.ui.components.VintagePaperRenderer.defaultConfig
+        if (cfg.enabled && cfg.preset != com.example.model.PaperPreset.CLEAN_WHITE) {
+            com.example.ui.components.VintagePaperRenderer.drawAgedStampPaperBackground(
+                canvas = c,
+                w = w,
+                h = h,
+                showStampCrest = false,
+                config = cfg.copy(preset = com.example.model.PaperPreset.TORN_BLANK_PARCHMENT)
+            )
+        } else {
+            c.drawColor(Color.WHITE)
+        }
 
         val margin = 56f
         val border = Paint().apply { color = Color.parseColor("#0F6B54"); style = Paint.Style.STROKE; strokeWidth = 6f }
@@ -294,7 +305,7 @@ object UniversalExportEngine {
         val scaleBarY = h - margin - 70f
         c.drawLine(margin + 30f, scaleBarY, margin + 280f, scaleBarY, plotStroke)
         c.drawText("Scale Bar: 0 ──── 100 ft (North ↑)", margin + 30f, scaleBarY + 34f, subP)
-        c.drawText("অস্বীকৃতি: প্রিন্টকৃত নকশা শুধুমাত্র প্রাথমিক জরিপ সহায়তার জন্য; সরকারি সার্টিফায়েড মৌজা ম্যাপ নয়।", margin + 30f, h - margin - 14f, subP)
+        c.drawText(com.example.ui.components.VintagePaperRenderer.N04_NON_OFFICIAL_DISCLAIMER_BN, margin + 30f, h - margin - 14f, subP)
         return bmp
     }
 
@@ -303,13 +314,13 @@ object UniversalExportEngine {
         title: String,
         subtitle: String,
         bodyText: String,
-        disclaimer: String = "সতর্কতা: এটি প্রাথমিক ডিজিটাল প্রতিবেদন/খসড়া; সরকারি সার্টিফায়েড রেকর্ড নয়।",
-        useVintagePaper: Boolean = false
+        disclaimer: String = com.example.ui.components.VintagePaperRenderer.N04_NON_OFFICIAL_DISCLAIMER_BN,
+        useVintagePaper: Boolean = com.example.ui.components.VintagePaperRenderer.defaultConfig.enabled
     ): Bitmap {
         if (useVintagePaper) {
             return DocumentAndReportEngine.renderVintageLegalBitmap(
                 title = title,
-                stampValueLabel = subtitle.ifBlank { "১০০ টাকা (প্রাচীন কাগজ নমুনা)" },
+                stampValueLabel = subtitle.ifBlank { com.example.ui.components.VintagePaperRenderer.defaultConfig.preset.badgeBn },
                 serialTag = "BD-DOC-2026",
                 bodyText = bodyText,
                 disclaimer = disclaimer

@@ -378,13 +378,24 @@ object PantographEngine {
         val file = File(dir, "Pantograph_${summary.baseStage.name}_vs_${summary.overlayStage.name}_${System.currentTimeMillis()}.pdf")
 
         fun drawPantographPage(c: Canvas) {
-            c.drawColor(Color.parseColor("#F5ECD8"))
+            val pantoCfg = com.example.ui.components.VintagePaperRenderer.defaultConfig.let { cfg ->
+                if (cfg.enabled && cfg.preset != com.example.model.PaperPreset.CLEAN_WHITE) {
+                    cfg.copy(preset = com.example.model.PaperPreset.TORN_BLANK_PARCHMENT)
+                } else cfg
+            }
+            com.example.ui.components.VintagePaperRenderer.drawAgedStampPaperBackground(
+                canvas = c,
+                w = 595,
+                h = 842,
+                showStampCrest = false,
+                config = pantoCfg,
+                showLegalDisclaimer = false
+            )
             val borderPaint = Paint().apply {
                 color = Color.parseColor("#5D4037")
                 style = Paint.Style.STROKE
                 strokeWidth = 2f
             }
-            c.drawRect(22f, 22f, 573f, 820f, borderPaint)
 
             val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#3E2723")
@@ -548,6 +559,16 @@ object PantographEngine {
                 FileOutputStream(file).use { it.write(bytes) }
             } finally {
                 if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+        runCatching {
+            if (file.exists() && file.length() > 0) {
+                ExportStreamWriter.saveBinaryFileToDownloadsWithResult(
+                    context = context,
+                    bytes = file.readBytes(),
+                    fileName = file.name,
+                    mimeType = "application/pdf"
+                )
             }
         }
         return file

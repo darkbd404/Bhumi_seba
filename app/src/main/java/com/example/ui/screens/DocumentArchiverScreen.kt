@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,9 @@ import com.example.ui.components.VintageStampPaperCard
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.TealSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class ParchmentArchiveItem(
     val id: String,
@@ -76,6 +80,7 @@ fun DocumentArchiverScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val masterRepo = remember(context) { MasterCadRepository.getInstance(context) }
     val workRepo = remember(context) { WorkstationRepository.getInstance(context) }
     val masterSnap by masterRepo.snapshot.collectAsStateWithLifecycle()
@@ -241,36 +246,42 @@ fun DocumentArchiverScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
-                                        title = arch.title,
-                                        stampValueLabel = arch.stampLabel,
-                                        serialTag = arch.serialTag,
-                                        bodyText = arch.bodyText
-                                    )
-                                    val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Archiver_${arch.serialTag}")
-                                    toast = "ভিন্টেজ PDF সেভ: ${res.displayPath}"
+                                    scope.launch(Dispatchers.IO) {
+                                        val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
+                                            title = arch.title,
+                                            stampValueLabel = arch.stampLabel,
+                                            serialTag = arch.serialTag,
+                                            bodyText = arch.bodyText
+                                        )
+                                        val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Archiver_${arch.serialTag}")
+                                        withContext(Dispatchers.Main) { toast = "ভিন্টেজ PDF সেভ: ${res.displayPath}" }
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                 modifier = Modifier.weight(1f)
                             ) { Text("PDF সেভ") }
                             OutlinedButton(
                                 onClick = {
-                                    val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
-                                        title = arch.title,
-                                        stampValueLabel = arch.stampLabel,
-                                        serialTag = arch.serialTag,
-                                        bodyText = arch.bodyText
-                                    )
-                                    val res = ExportStreamWriter.savePngBitmap(context, bmp, "Archiver_${arch.serialTag}")
-                                    toast = "ভিন্টেজ PNG সেভ: ${res.displayPath}"
+                                    scope.launch(Dispatchers.IO) {
+                                        val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
+                                            title = arch.title,
+                                            stampValueLabel = arch.stampLabel,
+                                            serialTag = arch.serialTag,
+                                            bodyText = arch.bodyText
+                                        )
+                                        val res = ExportStreamWriter.savePngBitmap(context, bmp, "Archiver_${arch.serialTag}")
+                                        withContext(Dispatchers.Main) { toast = "ভিন্টেজ PNG সেভ: ${res.displayPath}" }
+                                    }
                                 },
                                 modifier = Modifier.weight(1f)
                             ) { Text("PNG সেভ") }
                             Button(
                                 onClick = {
-                                    val bytes = DocumentAndReportEngine.buildDocxBytes(arch.title, arch.bodyText)
-                                    val res = DocumentAndReportEngine.saveBinaryDocument(context, "Archiver_${arch.serialTag}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", bytes)
-                                    toast = "DOCX সেভ: ${res.displayPath}"
+                                    scope.launch(Dispatchers.IO) {
+                                        val bytes = DocumentAndReportEngine.buildDocxBytes(arch.title, arch.bodyText)
+                                        val res = DocumentAndReportEngine.saveBinaryDocument(context, "Archiver_${arch.serialTag}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", bytes)
+                                        withContext(Dispatchers.Main) { toast = "DOCX সেভ: ${res.displayPath}" }
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
                                 modifier = Modifier.weight(1f)

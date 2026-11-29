@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,9 @@ import com.example.ui.components.NeuPillChip
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -58,6 +62,7 @@ fun OnlineLandServiceWorkbenchScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember(context) { ExpansionRepository.getInstance(context) }
     val snap by repo.snapshot.collectAsStateWithLifecycle()
 
@@ -267,28 +272,60 @@ fun OnlineLandServiceWorkbenchScreen(
                                     ) { Text("অফিসিয়াল পোর্টাল খুলুন ↗") }
                                 }
 
-                                OutlinedButton(
-                                    onClick = {
-                                        val body = """
-                                            সেবা: ${selectedKind.titleBn} ($subWorkflow)
-                                            আবেদনকারী: $applicantName | NID: $applicantNid
-                                            পূর্ব মালিক: $prevOwner
-                                            মৌজা: $mouza | খতিয়ান: $khatianNo | দাগ: $dagNo | দলিল: $deedNo
-                                            জমি: $appliedDec শতাংশ | ট্র্যাকিং: $trackingNo | শুনানি: $hearingDate
-                                            স্ট্যাটাস: $statusText
-                                        """.trimIndent()
-                                        val bmp = UniversalExportEngine.renderDocumentReportBitmap(
-                                            title = "অনলাইন ভূমি সেবা প্রস্তুতি শিট",
-                                            subtitle = selectedKind.titleBn,
-                                            bodyText = body
-                                        )
-                                        val copy = bmp.copy(Bitmap.Config.ARGB_8888, false)
-                                        val res = ExportStreamWriter.savePdfBitmap(context, bmp, "service_packet_${System.currentTimeMillis()}")
-                                        UniversalExportEngine.printBitmapDocument(context, "ServicePacket", copy)
-                                        toast = "PDF সংরক্ষিত ও প্রিন্ট প্রস্তুত: ${res.displayPath}"
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("প্রস্তুতি প্যাকেট PDF ও প্রিন্ট করুন") }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val kindTitle = selectedKind.titleBn
+                                            val body = """
+                                                সেবা: $kindTitle ($subWorkflow)
+                                                আবেদনকারী: $applicantName | NID: $applicantNid
+                                                পূর্ব মালিক: $prevOwner
+                                                মৌজা: $mouza | খতিয়ান: $khatianNo | দাগ: $dagNo | দলিল: $deedNo
+                                                জমি: $appliedDec শতাংশ | ট্র্যাকিং: $trackingNo | শুনানি: $hearingDate
+                                                স্ট্যাটাস: $statusText
+                                            """.trimIndent()
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap(
+                                                    title = "অনলাইন ভূমি সেবা প্রস্তুতি শিট",
+                                                    subtitle = kindTitle,
+                                                    bodyText = body
+                                                )
+                                                val copy = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                                                val res = ExportStreamWriter.savePdfBitmap(context, bmp, "service_packet_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) {
+                                                    UniversalExportEngine.printBitmapDocument(context, "ServicePacket", copy)
+                                                    toast = "PDF সংরক্ষিত ও প্রিন্ট প্রস্তুত: ${res.displayPath}"
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("PDF ও প্রিন্ট", maxLines = 1) }
+
+                                    Button(
+                                        onClick = {
+                                            val kindTitle = selectedKind.titleBn
+                                            val body = """
+                                                সেবা: $kindTitle ($subWorkflow)
+                                                আবেদনকারী: $applicantName | NID: $applicantNid
+                                                পূর্ব মালিক: $prevOwner
+                                                মৌজা: $mouza | খতিয়ান: $khatianNo | দাগ: $dagNo | দলিল: $deedNo
+                                                জমি: $appliedDec শতাংশ | ট্র্যাকিং: $trackingNo | শুনানি: $hearingDate
+                                                স্ট্যাটাস: $statusText
+                                            """.trimIndent()
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap(
+                                                    title = "অনলাইন ভূমি সেবা প্রস্তুতি শিট",
+                                                    subtitle = kindTitle,
+                                                    bodyText = body
+                                                )
+                                                val res = ExportStreamWriter.savePngBitmap(context, bmp, "service_packet_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "PNG সংরক্ষিত: ${res.displayPath}" }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("PNG সেভ", maxLines = 1) }
+                                }
                             }
                         }
 

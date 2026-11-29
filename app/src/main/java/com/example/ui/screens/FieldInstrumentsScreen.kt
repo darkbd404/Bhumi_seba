@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,9 @@ import com.example.ui.components.NeuPillChip
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -56,6 +60,7 @@ fun FieldInstrumentsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember(context) { ExpansionRepository.getInstance(context) }
     val snap by repo.snapshot.collectAsStateWithLifecycle()
 
@@ -375,32 +380,53 @@ fun FieldInstrumentsScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text("B08. ডিজিটাল ফিল্ড বুক (${snap.fieldBookEntries.size} এন্ট্রি)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Button(
                                         onClick = {
-                                            val headers = listOf("Station", "Point", "Instrument", "Bearing", "HD_ft", "Elev_m", "Remarks")
-                                            val rows = snap.fieldBookEntries.map {
-                                                listOf(it.stationNo, it.pointNo, it.instrument, it.bearingDeg.toString(), String.format(Locale.US, "%.2f", it.distanceFt), String.format(Locale.US, "%.2f", it.elevationM), it.remarks)
+                                            val entries = snap.fieldBookEntries
+                                            scope.launch(Dispatchers.IO) {
+                                                val headers = listOf("Station", "Point", "Instrument", "Bearing", "HD_ft", "Elev_m", "Remarks")
+                                                val rows = entries.map {
+                                                    listOf(it.stationNo, it.pointNo, it.instrument, it.bearingDeg.toString(), String.format(Locale.US, "%.2f", it.distanceFt), String.format(Locale.US, "%.2f", it.elevationM), it.remarks)
+                                                }
+                                                val xlsx = UniversalExportEngine.buildXlsxBytes("FieldBook", headers, rows)
+                                                val res = ExportStreamWriter.saveBinaryFileToDownloadsWithResult(context, xlsx, "field_book_${System.currentTimeMillis()}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                                                withContext(Dispatchers.Main) { toast = "Excel XLSX সংরক্ষিত: ${res.displayPath}" }
                                             }
-                                            val xlsx = UniversalExportEngine.buildXlsxBytes("FieldBook", headers, rows)
-                                            val path = ExportStreamWriter.saveBinaryFileToDownloads(context, xlsx, "field_book_${System.currentTimeMillis()}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-                                            toast = "Excel XLSX সংরক্ষিত: $path"
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                         modifier = Modifier.weight(1f)
-                                    ) { Text("XLSX রপ্তানি") }
+                                    ) { Text("XLSX", maxLines = 1) }
 
                                     OutlinedButton(
                                         onClick = {
-                                            val body = snap.fieldBookEntries.joinToString("\n") {
-                                                "${it.stationNo} -> ${it.pointNo} | ${it.instrument} | Az:${it.bearingDeg}° | HD:${String.format(Locale.US, "%.2f", it.distanceFt)}ft | ${it.remarks}"
-                                            }.ifBlank { "কোনো ফিল্ড রিডিং নেই" }
-                                            val bmp = UniversalExportEngine.renderDocumentReportBitmap("ডিজিটাল ফিল্ড বুক", "Total Station / Level / GNSS Register", body)
-                                            val res = ExportStreamWriter.savePdfBitmap(context, bmp, "field_book_${System.currentTimeMillis()}")
-                                            toast = "PDF সংরক্ষিত: ${res.displayPath}"
+                                            val entries = snap.fieldBookEntries
+                                            scope.launch(Dispatchers.IO) {
+                                                val body = entries.joinToString("\n") {
+                                                    "${it.stationNo} -> ${it.pointNo} | ${it.instrument} | Az:${it.bearingDeg}° | HD:${String.format(Locale.US, "%.2f", it.distanceFt)}ft | ${it.remarks}"
+                                                }.ifBlank { "কোনো ফিল্ড রিডিং নেই" }
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap("ডিজিটাল ফিল্ড বুক", "Total Station / Level / GNSS Register", body)
+                                                val res = ExportStreamWriter.savePdfBitmap(context, bmp, "field_book_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "PDF সংরক্ষিত: ${res.displayPath}" }
+                                            }
                                         },
                                         modifier = Modifier.weight(1f)
-                                    ) { Text("PDF সেভ") }
+                                    ) { Text("PDF", maxLines = 1) }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            val entries = snap.fieldBookEntries
+                                            scope.launch(Dispatchers.IO) {
+                                                val body = entries.joinToString("\n") {
+                                                    "${it.stationNo} -> ${it.pointNo} | ${it.instrument} | Az:${it.bearingDeg}° | HD:${String.format(Locale.US, "%.2f", it.distanceFt)}ft | ${it.remarks}"
+                                                }.ifBlank { "কোনো ফিল্ড রিডিং নেই" }
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap("ডিজিটাল ফিল্ড বুক", "Total Station / Level / GNSS Register", body)
+                                                val res = ExportStreamWriter.savePngBitmap(context, bmp, "field_book_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "PNG সংরক্ষিত: ${res.displayPath}" }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("PNG", maxLines = 1) }
                                 }
                                 snap.fieldBookEntries.take(8).forEach { e ->
                                     Surface(color = Color.White.copy(alpha = 0.7f), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {

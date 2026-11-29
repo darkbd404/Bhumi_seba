@@ -14,6 +14,7 @@ import com.example.model.GeoWaypoint
 import com.example.model.LandDivisionResultRecord
 import com.example.model.LandVaultBackupPayload
 import com.example.model.OcrScannedDocument
+import com.example.model.MeasuredPlotHandoff
 import com.example.model.RegionalUnitProfile
 import com.example.model.SurveyReportConfig
 import com.example.model.SurveyReportType
@@ -78,6 +79,19 @@ class WorkstationRepository(context: Context) {
 
     private val _snapshot = MutableStateFlow(loadFromDisk())
     val snapshot: StateFlow<WorkstationSnapshot> = _snapshot.asStateFlow()
+
+    private val _pendingPlotHandoff = MutableStateFlow<MeasuredPlotHandoff?>(null)
+    val pendingPlotHandoff: StateFlow<MeasuredPlotHandoff?> = _pendingPlotHandoff.asStateFlow()
+
+    fun setMeasuredPlotHandoff(handoff: MeasuredPlotHandoff) {
+        _pendingPlotHandoff.value = handoff
+    }
+
+    fun consumeMeasuredPlotHandoff(): MeasuredPlotHandoff? {
+        val h = _pendingPlotHandoff.value
+        _pendingPlotHandoff.value = null
+        return h
+    }
 
     @kotlinx.serialization.Serializable
     private data class DiskModel(

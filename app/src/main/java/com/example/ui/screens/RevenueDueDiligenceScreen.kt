@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,9 @@ import com.example.ui.components.NeuPillChip
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -54,6 +58,7 @@ fun RevenueDueDiligenceScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember(context) { ExpansionRepository.getInstance(context) }
     val snap by repo.snapshot.collectAsStateWithLifecycle()
 
@@ -269,7 +274,7 @@ fun RevenueDueDiligenceScreen(
                                     Text("সামগ্রিক ঝুঁকি অবস্থান: $summaryRisk", modifier = Modifier.padding(12.dp), fontWeight = FontWeight.Bold)
                                 }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(
                                         onClick = {
                                             val reportBody = buildString {
@@ -278,29 +283,57 @@ fun RevenueDueDiligenceScreen(
                                                     append("${idx + 1}. $lbl : ${ddState[idx] ?: "অযাচাইকৃত"}\n")
                                                 }
                                             }
-                                            val bmp = UniversalExportEngine.renderDocumentReportBitmap(
-                                                "মালিকানা ডিউ ডিলিজেন্স ও ঝুঁকি প্রতিবেদন",
-                                                "Ownership Due Diligence Risk Report",
-                                                reportBody,
-                                                "সতর্কতা: অনুপস্থিত রেকর্ড বা আদালতের তথ্য ছাড়া এটি নিষ্কণ্টক স্বত্বের সরকারি সনদ নয়।"
-                                            )
-                                            val res = ExportStreamWriter.savePdfBitmap(context, bmp, "due_diligence_${System.currentTimeMillis()}")
-                                            toast = "ডিউ ডিলিজেন্স PDF সংরক্ষিত: ${res.displayPath}"
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap(
+                                                    "মালিকানা ডিউ ডিলিজেন্স ও ঝুঁকি প্রতিবেদন",
+                                                    "Ownership Due Diligence Risk Report",
+                                                    reportBody,
+                                                    "সতর্কতা: অনুপস্থিত রেকর্ড বা আদালতের তথ্য ছাড়া এটি নিষ্কণ্টক স্বত্বের সরকারি সনদ নয়।"
+                                                )
+                                                val res = ExportStreamWriter.savePdfBitmap(context, bmp, "due_diligence_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "ডিউ ডিলিজেন্স PDF সংরক্ষিত: ${res.displayPath}" }
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                         modifier = Modifier.weight(1f).testTag("export_due_diligence_pdf_btn")
-                                    ) { Text("PDF রিপোর্ট") }
+                                    ) { Text("PDF", maxLines = 1) }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            val reportBody = buildString {
+                                                append("সামগ্রিক মূল্যায়ন: $summaryRisk\n\n")
+                                                checklistItems.forEachIndexed { idx, lbl ->
+                                                    append("${idx + 1}. $lbl : ${ddState[idx] ?: "অযাচাইকৃত"}\n")
+                                                }
+                                            }
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap(
+                                                    "মালিকানা ডিউ ডিলিজেন্স ও ঝুঁকি প্রতিবেদন",
+                                                    "Ownership Due Diligence Risk Report",
+                                                    reportBody,
+                                                    "সতর্কতা: অনুপস্থিত রেকর্ড বা আদালতের তথ্য ছাড়া এটি নিষ্কণ্টক স্বত্বের সরকারি সনদ নয়।"
+                                                )
+                                                val res = ExportStreamWriter.savePngBitmap(context, bmp, "due_diligence_${System.currentTimeMillis()}")
+                                                withContext(Dispatchers.Main) { toast = "ডিউ ডিলিজেন্স PNG সংরক্ষিত: ${res.displayPath}" }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("export_due_diligence_png_btn")
+                                    ) { Text("PNG", maxLines = 1) }
 
                                     OutlinedButton(
                                         onClick = {
                                             val reportBody = checklistItems.mapIndexed { idx, lbl ->
                                                 "${idx + 1}. $lbl : ${ddState[idx] ?: "অযাচাইকৃত"}"
                                             }.joinToString("\n")
-                                            val bmp = UniversalExportEngine.renderDocumentReportBitmap("ডিউ ডিলিজেন্স প্রতিবেদন", summaryRisk, reportBody)
-                                            UniversalExportEngine.printBitmapDocument(context, "DueDiligence", bmp)
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = UniversalExportEngine.renderDocumentReportBitmap("ডিউ ডিলিজেন্স প্রতিবেদন", summaryRisk, reportBody)
+                                                withContext(Dispatchers.Main) {
+                                                    UniversalExportEngine.printBitmapDocument(context, "DueDiligence", bmp)
+                                                }
+                                            }
                                         },
                                         modifier = Modifier.weight(1f)
-                                    ) { Text("প্রিন্ট") }
+                                    ) { Text("প্রিন্ট", maxLines = 1) }
                                 }
                             }
                         }

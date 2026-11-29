@@ -434,8 +434,17 @@ object SpatialParcelEngine {
     fun exportKmzToFile(context: Context, kmzBytes: ByteArray, dagHint: String): File {
         val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "KmzExports").apply { mkdirs() }
         val safeDag = dagHint.replace(Regex("""[^A-Za-z0-9_-]"""), "_").ifBlank { "Plot" }
-        val out = File(dir, "Mouza_${safeDag}_${System.currentTimeMillis()}.kmz")
+        val fileName = "Mouza_${safeDag}_${System.currentTimeMillis()}.kmz"
+        val out = File(dir, fileName)
         FileOutputStream(out).use { it.write(kmzBytes) }
+        runCatching {
+            ExportStreamWriter.saveBinaryFileToDownloadsWithResult(
+                context = context,
+                bytes = kmzBytes,
+                fileName = fileName,
+                mimeType = "application/vnd.google-earth.kmz"
+            )
+        }
         return out
     }
 

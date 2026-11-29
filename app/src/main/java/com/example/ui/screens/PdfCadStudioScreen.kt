@@ -139,8 +139,9 @@ fun PdfCadStudioScreen(
                     val count = renderer.pageCount
                     val safeIdx = pageIdx.coerceIn(0, (count - 1).coerceAtLeast(0))
                     val page = renderer.openPage(safeIdx)
-                    val w = (page.width * 1.8f).roundToInt().coerceIn(800, 2000)
-                    val h = (page.height * 1.8f).roundToInt().coerceIn(800, 2800)
+                    val scaleFactor = minOf(1.4f, 1400f / maxOf(page.width, page.height).coerceAtLeast(1))
+                    val w = (page.width * scaleFactor).roundToInt().coerceIn(700, 1400)
+                    val h = (page.height * scaleFactor).roundToInt().coerceIn(700, 1800)
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     bmp.eraseColor(android.graphics.Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -620,35 +621,69 @@ fun PdfCadStudioScreen(
                                 Button(
                                     enabled = cadVertices.size >= 3,
                                     onClick = {
-                                        val dxf = GisCoordinateEngine.exportPlanarDxf(
-                                            cadTitle,
-                                            cadVertices.map { it.x to it.y }
-                                        )
-                                        val res = DocumentAndReportEngine.saveBinaryDocument(
-                                            context,
-                                            "${cadTitle.replace(" ", "_")}.dxf",
-                                            "application/dxf",
-                                            dxf.toByteArray(Charsets.UTF_8)
-                                        )
-                                        toast = "AutoCAD DXF সেভ হয়েছে: ${res.displayPath}"
+                                        val titleCopy = cadTitle
+                                        val vertsCopy = cadVertices.toList()
+                                        scope.launch(Dispatchers.IO) {
+                                            val dxf = GisCoordinateEngine.exportPlanarDxf(
+                                                titleCopy,
+                                                vertsCopy.map { it.x to it.y }
+                                            )
+                                            val res = DocumentAndReportEngine.saveBinaryDocument(
+                                                context,
+                                                "${titleCopy.replace(" ", "_")}.dxf",
+                                                "application/dxf",
+                                                dxf.toByteArray(Charsets.UTF_8)
+                                            )
+                                            withContext(Dispatchers.Main) {
+                                                toast = "AutoCAD DXF সেভ হয়েছে: ${res.displayPath}"
+                                            }
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
                                     modifier = Modifier.weight(1f).testTag("export_cad_dxf")
                                 ) {
-                                    Text("DXF সেভ")
+                                    Text("DXF")
                                 }
 
                                 Button(
                                     enabled = cadVertices.size >= 3,
                                     onClick = {
-                                        val bmp = renderCadPlanBitmap(cadTitle, cadVertices, geom)
-                                        val res = ExportStreamWriter.savePdfBitmap(context, bmp, "${cadTitle}_CAD")
-                                        toast = "CAD PDF সেভ হয়েছে: ${res.displayPath}"
+                                        val titleCopy = cadTitle
+                                        val vertsCopy = cadVertices.toList()
+                                        val geomCopy = geom
+                                        scope.launch(Dispatchers.IO) {
+                                            val bmp = renderCadPlanBitmap(titleCopy, vertsCopy, geomCopy)
+                                            val res = ExportStreamWriter.savePdfBitmap(context, bmp, "${titleCopy}_CAD")
+                                            if (!bmp.isRecycled) bmp.recycle()
+                                            withContext(Dispatchers.Main) {
+                                                toast = "CAD PDF সেভ হয়েছে: ${res.displayPath}"
+                                            }
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                     modifier = Modifier.weight(1f).testTag("export_cad_pdf")
                                 ) {
-                                    Text("CAD PDF সেভ")
+                                    Text("PDF")
+                                }
+
+                                OutlinedButton(
+                                    enabled = cadVertices.size >= 3,
+                                    onClick = {
+                                        val titleCopy = cadTitle
+                                        val vertsCopy = cadVertices.toList()
+                                        val geomCopy = geom
+                                        scope.launch(Dispatchers.IO) {
+                                            val bmp = renderCadPlanBitmap(titleCopy, vertsCopy, geomCopy)
+                                            val res = ExportStreamWriter.savePngBitmap(context, bmp, "${titleCopy}_CAD")
+                                            if (!bmp.isRecycled) bmp.recycle()
+                                            withContext(Dispatchers.Main) {
+                                                toast = "CAD PNG সেভ হয়েছে: ${res.displayPath}"
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("export_cad_png")
+                                ) {
+                                    Text("PNG")
                                 }
                             }
                         }

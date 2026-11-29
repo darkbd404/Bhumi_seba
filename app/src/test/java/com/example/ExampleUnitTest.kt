@@ -127,4 +127,52 @@ class ExampleUnitTest {
         )
         assertEquals(330.0, sideFt, 0.1)
     }
+
+    @Test
+    fun polygonDivider_boundaryMoveAndFitArea_achieveExactTargetDecimal() {
+        val rect = listOf(
+            com.example.model.PolygonVertex(0.0, 0.0),
+            com.example.model.PolygonVertex(100.0, 0.0),
+            com.example.model.PolygonVertex(100.0, 87.12),
+            com.example.model.PolygonVertex(0.0, 87.12)
+        )
+        // Initial area = 8712 sq ft = 20.0 decimals
+        assertEquals(20.0, com.example.engine.PolygonDividerEngine.polygonAreaSqFt(rect) / 435.6, 0.01)
+
+        // Increase boundary edge 1 (+3.5 শতক) -> 23.5 শতক
+        val grown = com.example.engine.PolygonDividerEngine.adjustBoundaryByTargetDeltaDecimal(
+            poly = rect,
+            edgeIndex = 1,
+            deltaDecimal = 3.5
+        )
+        assertEquals(23.5, grown.areaAfterDecimal, 0.01)
+        assertEquals(3.5, grown.achievedDeltaDecimal, 0.01)
+
+        // Decrease boundary edge 2 (-2.5 শতক) -> 17.5 শতক
+        val shrunk = com.example.engine.PolygonDividerEngine.adjustBoundaryByTargetDeltaDecimal(
+            poly = rect,
+            edgeIndex = 2,
+            deltaDecimal = -2.5
+        )
+        assertEquals(17.5, shrunk.areaAfterDecimal, 0.01)
+
+        // Fit 5.0 decimal parcel anchored at corner 0 strictly inside bounds
+        val fitted = com.example.engine.PolygonDividerEngine.fitTargetRectangleParcel(
+            boundsPoly = rect,
+            targetDecimal = 5.0,
+            anchorCornerIndex = 0,
+            aspectRatio = 1.5
+        )
+        assertTrue(fitted.insideBounds)
+        assertEquals(5.0, fitted.actualDecimal, 0.02)
+        assertTrue(fitted.parcelVertices.all { it.x in -0.01..100.01 && it.y in -0.01..87.13 })
+    }
+
+    @Test
+    fun documentEngine_bangabdaDateAndTakaWords_formatAccurately() {
+        assertEquals("দশ লক্ষ পঁচিশ হাজার টাকা মাত্র", com.example.engine.DocumentAndReportEngine.takaToBanglaWords("10,25,000"))
+        assertEquals("পাঁচ লক্ষ টাকা মাত্র", com.example.engine.DocumentAndReportEngine.takaToBanglaWords("৫০০০০০"))
+        val bangabda = com.example.engine.DocumentAndReportEngine.formatBangabdaDate()
+        assertTrue("Expected বঙ্গাব্দ in formatted date: $bangabda", bangabda.contains("বঙ্গাব্দ"))
+    }
 }

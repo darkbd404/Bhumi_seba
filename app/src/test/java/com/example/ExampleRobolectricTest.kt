@@ -1782,4 +1782,98 @@ class ExampleRobolectricTest {
         assertEquals(8000.0, overlap.overlapAreaSqFt, 100.0)
         assertEquals(2000.0, overlap.encroachmentIntoCurrentSqFt, 100.0)
     }
+
+    @Test
+    fun mouzaN01Inspector_skipsCompressedStreamsAndExtractsVectorPolygonsAndScale() {
+        val tempPdf = java.io.File.createTempFile("mouza_inspect_test", ".pdf")
+        try {
+            // Synthetic PDF containing compressed /FlateDecode binary stream (must be skipped)
+            // plus uncompressed vector rectangle + 16" = 1 Mile scale hint
+            val pdfContent = """
+                %PDF-1.4
+                1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+                2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+                3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 1000 800] >> endobj
+                4 0 obj << /Length 48 /Filter /FlateDecode >>
+                stream
+                10 10 m 999 10 l 999 799 l 10 799 l S 120 120 m 400 120 l 400 400 l 120 400 l h
+                endstream
+                endobj
+                5 0 obj << /Length 95 >>
+                stream
+                (Scale 16" = 1 Mile) Tj
+                100 100 m 300 100 l 300 300 l 100 300 l h
+                endstream
+                endobj
+            """.trimIndent()
+            tempPdf.writeText(pdfContent, Charsets.ISO_8859_1)
+
+            val report = com.example.engine.MouzaN01Extensions.inspectPdfStructure(tempPdf)
+            assertTrue(report.isPdf)
+            assertEquals(1, report.pageCount)
+            assertEquals(330.0, report.suggestedFeetPerInch ?: 0.0, 0.1)
+            assertTrue("Should extract uncompressed vector candidate polygons", report.extractedVectorPolygons.isNotEmpty())
+            assertTrue(
+                "Must skip /FlateDecode stream polygon coordinates (999,799)",
+                report.extractedVectorPolygons.none { poly -> poly.any { pt -> pt.first > 0.9f } }
+            )
+        } finally {
+            tempPdf.delete()
+        }
+    }
+
+    @Test
+    fun n04VintagePaperAndExportStreamWriter_produceValidAgedParchmentPngPdfAndZip() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tempDir = java.io.File(context.cacheDir, "n04_export_check_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            val bmp = com.example.engine.DocumentAndReportEngine.renderVintageLegalBitmap(
+                title = "সাফ-কবলা খসড়া দলিল",
+                bodyText = "১. প্রথম পক্ষ: আব্দুস সালাম\n২. দ্বিতীয় পক্ষ: করিম উদ্দিন",
+                paperConfig = com.example.model.PaperEngineConfig(
+                    enabled = true,
+                    preset = com.example.model.PaperPreset.TORN_100_STAMP
+                )
+            )
+            // Pixel (120, 420) must be warm antique parchment, not pure white
+            val px = bmp.getPixel(120, 420)
+            assertTrue(Color.red(px) >= Color.green(px) && Color.green(px) > Color.blue(px))
+            assertTrue(px != Color.WHITE)
+
+            // Also verify N04 mandatory non-official disclaimer text constant is intact
+            assertTrue(
+                com.example.ui.components.VintagePaperRenderer.N04_NON_OFFICIAL_DISCLAIMER_BN
+                    .contains("ব্যক্তিগত ব্যবহারের কপি")
+            )
+
+            // Verify PDF + PNG + binary ZIP exports produce non-null URIs & valid headers
+            val pngCopy = bmp.copy(Bitmap.Config.ARGB_8888, false)
+            val pngRes = com.example.engine.ExportStreamWriter.savePngBitmap(
+                context = context,
+                bitmap = pngCopy,
+                fileName = "deed_vintage_check",
+                desktopFallbackDir = tempDir
+            )
+            val pdfRes = com.example.engine.ExportStreamWriter.savePdfBitmap(
+                context = context,
+                bitmap = bmp,
+                fileName = "deed_vintage_check",
+                desktopFallbackDir = tempDir
+            )
+            val zipRes = com.example.engine.ExportStreamWriter.saveBinaryFileToDownloadsWithResult(
+                context = context,
+                bytes = byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 3, 4),
+                fileName = "share_pack_check.zip",
+                mimeType = "application/zip",
+                desktopFallbackDir = tempDir
+            )
+            assertNotNull(pngRes.uri)
+            assertNotNull(pdfRes.uri)
+            assertNotNull(zipRes.uri)
+            val pdfFile = java.io.File(pdfRes.displayPath)
+            assertTrue(pdfFile.exists() && String(pdfFile.readBytes().copyOfRange(0, 5), Charsets.US_ASCII) == "%PDF-")
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

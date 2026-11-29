@@ -439,3 +439,28 @@ data class CustomKhatianDocument(
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
+@Serializable
+data class MeasuredPlotHandoff(
+    val dagNumber: String = "",
+    val khatianNumber: String = "",
+    val ownerName: String = "",
+    val district: String = "",
+    val upazila: String = "",
+    val mouzaName: String = "",
+    val jlNumber: String = "",
+    val areaDecimal: Double = 0.0,
+    val areaKatha: Double = 0.0,
+    val areaBigha: Double = 0.0,
+    val areaSqFeet: Double = 0.0,
+    val perimeterFeet: Double = 0.0,
+    val armsBreakdownText: String = "",
+    val diagonalsBreakdownText: String = "",
+    val cornerAnglesText: String = "",
+    val curvedBoundaryText: String = "",
+    val boundariesCompassText: String = "",
+    val coordinatesSummary: String = "",
+    val scaleLabel: String = "",
+    val sourceName: String = "Mouza PDF",
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+

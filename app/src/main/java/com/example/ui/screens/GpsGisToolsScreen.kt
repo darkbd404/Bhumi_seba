@@ -48,7 +48,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -80,6 +84,7 @@ fun GpsGisToolsScreen(
 ) {
     val context = LocalContext.current
     val repo = remember(context) { WorkstationRepository.getInstance(context) }
+    val scope = rememberCoroutineScope()
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Field GPS & NMEA, 1 = WGS84/UTM/DMS Converter
     var toast by remember { mutableStateOf<String?>(null) }
 
@@ -328,37 +333,57 @@ fun GpsGisToolsScreen(
                                     Text("ডাটাবেজে সেভ")
                                 }
                                 OutlinedButton(enabled = waypoints.size >= 2, onClick = {
-                                    val txt = GisCoordinateEngine.exportGeoJson(trackTitle, waypoints)
-                                    val res = DocumentAndReportEngine.saveBinaryDocument(context, "track_${System.currentTimeMillis()}.geojson", "application/geo+json", txt.toByteArray())
-                                    toast = "GeoJSON সেভ: ${res.displayPath}"
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            val txt = GisCoordinateEngine.exportGeoJson(trackTitle, waypoints)
+                                            DocumentAndReportEngine.saveBinaryDocument(context, "track_${System.currentTimeMillis()}.geojson", "application/geo+json", txt.toByteArray())
+                                        }
+                                        toast = "GeoJSON সেভ: ${res.displayPath}"
+                                    }
                                 }) { Text("GeoJSON") }
 
                                 OutlinedButton(enabled = waypoints.size >= 2, onClick = {
-                                    val txt = GisCoordinateEngine.exportKml(trackTitle, waypoints)
-                                    val res = DocumentAndReportEngine.saveBinaryDocument(context, "track_${System.currentTimeMillis()}.kml", "application/vnd.google-earth.kml+xml", txt.toByteArray())
-                                    toast = "KML সেভ: ${res.displayPath}"
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            val txt = GisCoordinateEngine.exportKml(trackTitle, waypoints)
+                                            DocumentAndReportEngine.saveBinaryDocument(context, "track_${System.currentTimeMillis()}.kml", "application/vnd.google-earth.kml+xml", txt.toByteArray())
+                                        }
+                                        toast = "KML সেভ: ${res.displayPath}"
+                                    }
                                 }) { Text("KML") }
 
                                 OutlinedButton(enabled = waypoints.size >= 2, onClick = {
-                                    val bytes = GisCoordinateEngine.exportKmzBytes(trackTitle, waypoints)
-                                    val res = DocumentAndReportEngine.saveBinaryDocument(context, "track_${System.currentTimeMillis()}.kmz", "application/vnd.google-earth.kmz", bytes)
-                                    toast = "KMZ সেভ: ${res.displayPath}"
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            val bytes = GisCoordinateEngine.exportKmzBytes(trackTitle, waypoints)
+                                            DocumentAndReportEngine.saveBinaryDocument(context, "track_${System.currentTimeMillis()}.kmz", "application/vnd.google-earth.kmz", bytes)
+                                        }
+                                        toast = "KMZ সেভ: ${res.displayPath}"
+                                    }
                                 }) { Text("KMZ") }
 
                                 OutlinedButton(enabled = waypoints.size >= 2, onClick = {
-                                    val txt = GisCoordinateEngine.exportGpx(trackTitle, waypoints)
-                                    val res = DocumentAndReportEngine.saveBinaryDocument(context, "track_${System.currentTimeMillis()}.gpx", "application/gpx+xml", txt.toByteArray())
-                                    toast = "GPX সেভ: ${res.displayPath}"
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            val txt = GisCoordinateEngine.exportGpx(trackTitle, waypoints)
+                                            DocumentAndReportEngine.saveBinaryDocument(context, "track_${System.currentTimeMillis()}.gpx", "application/gpx+xml", txt.toByteArray())
+                                        }
+                                        toast = "GPX সেভ: ${res.displayPath}"
+                                    }
                                 }) { Text("GPX") }
 
                                 OutlinedButton(enabled = waypoints.size >= 3, onClick = {
-                                    val utms = waypoints.map {
-                                        val u = GisCoordinateEngine.latLonToUtm(it.lat, it.lon, 46)
-                                        u.easting * 3.28084 to u.northing * 3.28084
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            val utms = waypoints.map {
+                                                val u = GisCoordinateEngine.latLonToUtm(it.lat, it.lon, 46)
+                                                u.easting * 3.28084 to u.northing * 3.28084
+                                            }
+                                            val txt = GisCoordinateEngine.exportPlanarDxf(trackTitle, utms)
+                                            DocumentAndReportEngine.saveBinaryDocument(context, "track_${System.currentTimeMillis()}.dxf", "application/dxf", txt.toByteArray())
+                                        }
+                                        toast = "DXF (UTM Feet) সেভ: ${res.displayPath}"
                                     }
-                                    val txt = GisCoordinateEngine.exportPlanarDxf(trackTitle, utms)
-                                    val res = DocumentAndReportEngine.saveBinaryDocument(context, "track_${System.currentTimeMillis()}.dxf", "application/dxf", txt.toByteArray())
-                                    toast = "DXF (UTM Feet) সেভ: ${res.displayPath}"
                                 }) { Text("DXF") }
                             }
                         }

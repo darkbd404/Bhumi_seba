@@ -7,18 +7,25 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppPreferences
+import com.example.engine.DemarcationExportMode
+import com.example.engine.DemarcationReportEngine
+import com.example.engine.ExportStreamWriter
 import com.example.engine.GeometryAndAccuracyEngine
 import com.example.engine.LandCalculators
 import com.example.engine.MouzaN01Extensions
 import com.example.engine.MouzaPdfEngine
 import com.example.engine.PlotWallIndex
 import com.example.engine.PngExporter
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.example.model.CalibrationRefLine
 import com.example.model.GlobalSurveySettings
 import com.example.model.KhatianRecord
 import com.example.model.MeasureBetweenResult
+import com.example.model.MeasuredPlotHandoff
 import com.example.model.MouzaFilterPreset
 import com.example.model.MouzaPlot
 import com.example.model.MouzaScale
@@ -65,10 +72,12 @@ data class MouzaPdfUiState(
     val pageRotationDeg: Int = 0,
     val displayBitmap: Bitmap? = null,
     val cleanedPreviewBitmap: Bitmap? = null,
+    val pageThumbnails: Map<Int, Bitmap> = emptyMap(),
     val pageCompareIndex: Int? = null,
     val pageCompareBitmap: Bitmap? = null,
     val viewportTile: MouzaPdfEngine.ViewportTileResult? = null,
     val hdReady: Boolean = false,
+    val isMissingRelinkFile: Boolean = false,
     val pdfPageWidthPts: Int = 1000,
     val pdfPageHeightPts: Int = 1000,
     val pdfInspectionReport: PdfInspectionReport? = null,
@@ -109,7 +118,8 @@ data class MouzaPdfUiState(
     val activeProjectId: String? = null,
     val savedProjects: List<SavedSurveyProject> = emptyList(),
     val statusMessage: String? = null,
-    val lastSavedPath: String? = null
+    val lastSavedPath: String? = null,
+    val showDiagonals: Boolean = true
 )
 
 class MouzaPdfViewModel(application: Application) : AndroidViewModel(application) {
@@ -126,6 +136,8 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
     private var activeKhatianIsPdf: Boolean = true
     private var nextPlotId = 1
     private var renderJob: Job? = null
+    private var inspectJob: Job? = null
+    private var thumbnailJob: Job? = null
     private var viewportTileJob: Job? = null
     private var autoFillJob: Job? = null
     private var wallIndexFallback: PlotWallIndex? = null
@@ -150,6 +162,8 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
 
     fun openDocumentUri(uri: Uri) {
         renderJob?.cancel()
+        inspectJob?.cancel()
+        thumbnailJob?.cancel()
         viewportTileJob?.cancel()
         autoFillJob?.cancel()
         redoStack.clear()
@@ -159,6 +173,7 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     isLoadingPdf = true,
                     isEncryptedPdfError = false,
+                    isMissingRelinkFile = false,
                     activeProjectId = null,
                     statusMessage = "নকশা ফাইল লোড হচ্ছে...",
                     selectedPlots = emptyList(),
@@ -171,6 +186,7 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
                     viewportTile = null,
                     overlayMaskBitmap = null,
                     cleanedPreviewBitmap = null,
+                    pageThumbnails = emptyMap(),
                     pageCompareBitmap = null,
                     pageCompareIndex = null,
                     pageRotationDeg = 0
@@ -184,10 +200,6 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
                 activeIsPdf = info.isPdf
                 wallIndexFallback = null
 
-                val report = withContext(Dispatchers.IO) {
-                    MouzaN01Extensions.inspectPdfStructure(info.tempFile)
-                }
-
                 _uiState.update {
                     it.copy(
                         fileName = info.fileName,
@@ -196,9 +208,29 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
                         currentPage = 0,
                         pdfPageWidthPts = info.baseWidthPts,
                         pdfPageHeightPts = info.baseHeightPts,
-                        pdfInspectionReport = report
+                        pdfInspectionReport = null
                     )
                 }
+
+                // Inspect PDF structure asynchronously so page rendering starts immediately!
+                inspectJob = viewModelScope.launch(Dispatchers.IO) {
+                    val report = runCatching {
+                        MouzaN01Extensions.inspectPdfStructure(info.tempFile)
+                    }.getOrNull()
+                    if (report != null) {
+                        _uiState.update {
+                            it.copy(
+                                pdfInspectionReport = report,
+                                isEncryptedPdfError = report.isEncrypted
+                            )
+                        }
+                    }
+                }
+
+                if (info.isPdf && info.pageCount > 1) {
+                    loadMultiPageThumbnails(info.tempFile, info.pageCount)
+                }
+
                 loadPageInternal(0)
             } catch (sec: SecurityException) {
                 _uiState.update {
@@ -221,6 +253,21 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
                             "ফাইল খোলা যায়নি: ${e.localizedMessage ?: "অজানা ত্রুটি"}"
                         }
                     )
+                }
+            }
+        }
+    }
+
+    private fun loadMultiPageThumbnails(docFile: File, pageCount: Int) {
+        thumbnailJob?.cancel()
+        thumbnailJob = viewModelScope.launch(Dispatchers.IO) {
+            val maxPages = pageCount.coerceAtMost(10)
+            for (idx in 0 until maxPages) {
+                val thumb = MouzaPdfEngine.renderPageThumbnail(appContext, docFile, true, idx)
+                if (thumb != null) {
+                    _uiState.update { st ->
+                        st.copy(pageThumbnails = st.pageThumbnails + (idx to thumb))
+                    }
                 }
             }
         }
@@ -256,27 +303,57 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
     private suspend fun loadPageInternal(pageIndex: Int) {
         val file = activeDocFile ?: return
         val state = _uiState.value
-        val base = MouzaPdfEngine.renderBaseDocument(
-            appContext, file, activeIsPdf, pageIndex, ultraHd = true, renderDpi = state.renderDpi
-        )
-        val rotated = if (state.pageRotationDeg != 0) {
-            withContext(Dispatchers.Default) {
-                MouzaN01Extensions.rotateBitmapDeg(base.bitmap, state.pageRotationDeg)
-            }
-        } else base.bitmap
-        val wPts = if (state.pageRotationDeg == 90 || state.pageRotationDeg == 270) base.pdfPageHeightPts else base.pdfPageWidthPts
-        val hPts = if (state.pageRotationDeg == 90 || state.pageRotationDeg == 270) base.pdfPageWidthPts else base.pdfPageHeightPts
 
+        // Two-stage progressive load:
+        // Stage 1: Fast preview (ultraHd = false) shown immediately so UI never blocks.
+        // Stage 2: High-DPI render (ultraHd = true) if renderDpi > 150.
+        val fastBase = MouzaPdfEngine.renderBaseDocument(
+            appContext, file, activeIsPdf, pageIndex, ultraHd = false, renderDpi = state.renderDpi
+        )
+        val fastRotated = if (state.pageRotationDeg != 0) {
+            withContext(Dispatchers.Default) {
+                MouzaN01Extensions.rotateBitmapDeg(fastBase.bitmap, state.pageRotationDeg)
+            }
+        } else fastBase.bitmap
+        val wPtsFast = if (state.pageRotationDeg == 90 || state.pageRotationDeg == 270) fastBase.pdfPageHeightPts else fastBase.pdfPageWidthPts
+        val hPtsFast = if (state.pageRotationDeg == 90 || state.pageRotationDeg == 270) fastBase.pdfPageWidthPts else fastBase.pdfPageHeightPts
+
+        val needsHdPass = state.renderDpi > 150
         _uiState.update {
             it.copy(
-                displayBitmap = rotated,
-                pdfPageWidthPts = wPts,
-                pdfPageHeightPts = hPts,
-                hdReady = true,
-                isRenderingHd = false,
+                displayBitmap = fastRotated,
+                pdfPageWidthPts = wPtsFast,
+                pdfPageHeightPts = hPtsFast,
+                hdReady = !needsHdPass,
+                isRenderingHd = needsHdPass,
                 isLoadingPdf = false,
-                statusMessage = "ম্যাপ প্রস্তুত (${state.renderDpi} DPI) — দাগের ভেতরে ট্যাপ বা পয়েন্টার ব্যবহার করুন"
+                statusMessage = if (needsHdPass) {
+                    "নকশা লোড হয়েছে — HD শার্পেনিং হচ্ছে..."
+                } else {
+                    "ম্যাপ প্রস্তুত (${state.renderDpi} DPI) — দাগের ভেতরে ট্যাপ বা পয়েন্টার ব্যবহার করুন"
+                }
             )
+        }
+
+        if (needsHdPass) {
+            val hdBase = MouzaPdfEngine.renderBaseDocument(
+                appContext, file, activeIsPdf, pageIndex, ultraHd = true, renderDpi = state.renderDpi
+            )
+            val hdRotated = if (state.pageRotationDeg != 0) {
+                withContext(Dispatchers.Default) {
+                    MouzaN01Extensions.rotateBitmapDeg(hdBase.bitmap, state.pageRotationDeg)
+                }
+            } else hdBase.bitmap
+            _uiState.update {
+                it.copy(
+                    displayBitmap = hdRotated,
+                    pdfPageWidthPts = if (state.pageRotationDeg == 90 || state.pageRotationDeg == 270) hdBase.pdfPageHeightPts else hdBase.pdfPageWidthPts,
+                    pdfPageHeightPts = if (state.pageRotationDeg == 90 || state.pageRotationDeg == 270) hdBase.pdfPageWidthPts else hdBase.pdfPageHeightPts,
+                    hdReady = true,
+                    isRenderingHd = false,
+                    statusMessage = "ম্যাপ প্রস্তুত (${state.renderDpi} DPI HD) — দাগের ভেতরে ট্যাপ বা পয়েন্টার ব্যবহার করুন"
+                )
+            }
         }
     }
 
@@ -1197,6 +1274,109 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun toggleShowDiagonals() {
+        _uiState.update { it.copy(showDiagonals = !it.showDiagonals) }
+    }
+
+    fun exportDemarcationSheet(mode: DemarcationExportMode, asPdf: Boolean) {
+        val state = _uiState.value
+        val source = state.displayBitmap ?: return
+        if (state.selectedPlots.isEmpty()) {
+            _uiState.update { it.copy(statusMessage = "আগে নকশায় অন্তত ১টি দাগ সিলেক্ট বা ড্র করুন।") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isExporting = true,
+                    statusMessage = if (asPdf) "${mode.labelBn} (PDF) তৈরি হচ্ছে..." else "${mode.labelBn} (PNG) তৈরি হচ্ছে..."
+                )
+            }
+            try {
+                val sqFtPerPx = sqFeetPerGridPixel()
+                val profile = prefs.surveyorProfileFlow.first()
+                val res = PngExporter.exportMouzaDemarcation(
+                    context = appContext,
+                    sourceBitmap = source,
+                    plots = state.selectedPlots,
+                    sqFeetPerGridPixel = sqFtPerPx,
+                    khatianTitle = state.khatianTitle,
+                    docFile = activeDocFile,
+                    isPdf = activeIsPdf,
+                    pageIndex = state.currentPage,
+                    pageWidthPts = state.pdfPageWidthPts,
+                    pageHeightPts = state.pdfPageHeightPts,
+                    scale = state.selectedScale,
+                    calibrationMultiplier = state.calibrationMultiplier,
+                    mode = mode,
+                    asPdf = asPdf,
+                    surveyorProfile = profile
+                )
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        lastSavedPath = res.displayPath,
+                        statusMessage = "রপ্তানি সম্পন্ন: ${res.displayPath}"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        statusMessage = "রপ্তানি ব্যর্থ: ${e.localizedMessage ?: "ত্রুটি"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun buildMeasuredPlotHandoff(): MeasuredPlotHandoff? {
+        val state = _uiState.value
+        val plot = state.selectedPlots.firstOrNull() ?: return null
+        val poly = plot.effectivePolygon() ?: return null
+        val pageFtW = (state.pdfPageWidthPts / 72.0) * state.selectedScale.feetPerInch * state.calibrationScaleX
+        val pageFtH = (state.pdfPageHeightPts / 72.0) * state.selectedScale.feetPerInch * state.calibrationScaleY
+        val analysis = DemarcationReportEngine.analyzeNormalizedPolygon(
+            polygonNorm = poly,
+            pageFtW = pageFtW,
+            pageFtH = pageFtH,
+            feetPerInch = state.selectedScale.feetPerInch,
+            dagNumber = plot.dagNumber.ifBlank { plot.plotIndex.toString() },
+            khatianNumber = plot.khatianNumber.ifBlank { state.khatianTitle },
+            ownerName = plot.ownerName,
+            sourceName = if (activeIsPdf) "Mouza PDF" else "Mouza Image"
+        )
+        val armsText = analysis.edges.joinToString(", ") { "${it.displayLabel}: ${it.formattedFt}' (${String.format(Locale.US, "%.1f", it.lengthLinks)}L)" }
+        val diagText = analysis.diagonals.joinToString(", ") { "${it.displayLabel}: ${it.formattedFt}'" }
+        val angleText = analysis.cornerAngles.joinToString(", ") { "${it.displayLabel}: ${it.formattedDeg}" }
+        val curveText = if (analysis.curveStats.isCurvedBoundary) {
+            "বক্র দৈর্ঘ্য: ${String.format(Locale.US, "%.1f", analysis.curveStats.totalCurvedLengthFt)}' | জ্যা: ${String.format(Locale.US, "%.1f", analysis.curveStats.directChordFt)}' (অনুপাত ${String.format(Locale.US, "%.2f", analysis.curveStats.sinuosityRatio)})"
+        } else "সরল সীমানা"
+
+        val compass = if (analysis.edges.size >= 4) {
+            "উত্তর: ${analysis.edges[0].formattedFt}' • পূর্ব: ${analysis.edges[1].formattedFt}' • দক্ষিণ: ${analysis.edges[2].formattedFt}' • পশ্চিম: ${analysis.edges[3].formattedFt}'"
+        } else armsText
+
+        return MeasuredPlotHandoff(
+            dagNumber = analysis.dagNumber,
+            khatianNumber = analysis.khatianNumber,
+            ownerName = analysis.ownerName,
+            mouzaName = state.khatianTitle.ifBlank { state.fileName.substringBeforeLast('.') },
+            areaDecimal = analysis.areaDecimal,
+            areaKatha = analysis.areaKatha,
+            areaBigha = analysis.areaBigha,
+            areaSqFeet = analysis.areaSqFt,
+            perimeterFeet = analysis.perimeterFt,
+            armsBreakdownText = armsText,
+            diagonalsBreakdownText = diagText,
+            cornerAnglesText = angleText,
+            curvedBoundaryText = curveText,
+            boundariesCompassText = compass,
+            scaleLabel = "${state.selectedScale.labelBn} (${state.selectedScale.ratioLabel})",
+            sourceName = if (activeIsPdf) "Mouza PDF" else "Mouza Image"
+        )
+    }
+
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
     }
@@ -1414,7 +1594,61 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
         val docPath = project.docFilePath
         val docFile = docPath?.let { File(it) }
         if (docFile == null || !docFile.exists()) {
-            _uiState.update { it.copy(statusMessage = "সংরক্ষিত PDF/ছবি ফাইলটি আর ফোনে নেই") }
+            val scaleEnum = runCatching { MouzaScale.valueOf(project.mouzaScaleName) }.getOrDefault(MouzaScale.SCALE_16)
+            val filterEnum = runCatching { MouzaFilterPreset.valueOf(project.filterPresetName) }.getOrDefault(MouzaFilterPreset.NORMAL)
+            val gw = 1500
+            val gh = ((1500f * project.pdfPageHeightPts.coerceAtLeast(100)) / project.pdfPageWidthPts.coerceAtLeast(100)).roundToInt().coerceAtLeast(200)
+            val restoredPlots = project.savedPlots.map { sp ->
+                val pts = sp.polygonNormalized.map { it.x to it.y }
+                val basePlot = MouzaPdfEngine.buildManualPolygonPlot(
+                    normalizedPoints = pts,
+                    gridWidth = gw,
+                    gridHeight = gh,
+                    plotId = sp.id,
+                    plotIndex = sp.plotIndex,
+                    color = Color(sp.colorArgb.toInt())
+                )
+                basePlot.copy(
+                    dagNumber = sp.dagNumber,
+                    khatianNumber = sp.khatianNumber,
+                    exactAreaSqFeet = sp.exactAreaSqFeet,
+                    isLocked = sp.isLocked,
+                    ownerName = sp.ownerName,
+                    remarks = sp.remarks,
+                    isRoad = sp.isRoad,
+                    hideMeasures = sp.hideMeasures,
+                    holePolygonsNormalized = sp.holePolygonsNormalized.map { h -> h.map { it.x to it.y } }
+                )
+            }
+            nextPlotId = (restoredPlots.maxOfOrNull { it.id } ?: 0) + 1
+            activeDocFile = null
+            _uiState.update {
+                it.copy(
+                    isLoadingPdf = false,
+                    isMissingRelinkFile = true,
+                    activeProjectId = project.id,
+                    fileName = project.docFileName,
+                    isPdf = project.isPdf,
+                    currentPage = project.pageIndex,
+                    pdfPageWidthPts = project.pdfPageWidthPts,
+                    pdfPageHeightPts = project.pdfPageHeightPts,
+                    selectedScale = scaleEnum,
+                    calibrationMultiplier = project.calibrationMultiplier,
+                    calibrationScaleX = project.calibrationScaleX,
+                    calibrationScaleY = project.calibrationScaleY,
+                    gapSealLevel = project.gapSealLevel,
+                    filterPreset = filterEnum,
+                    brightness = project.brightness,
+                    contrast = project.contrast,
+                    khatianTitle = project.khatianTitle,
+                    khatianRecords = project.khatianRecords,
+                    selectedPlots = restoredPlots,
+                    manualPolygonDraft = project.manualPolygonDraft.map { it.x to it.y },
+                    completedTapes = project.completedTapes.map { line -> line.map { pt -> pt.x to pt.y } },
+                    tapeDraft = project.tapeDraft.map { it.x to it.y },
+                    statusMessage = "নকশা ফাইলটি (${project.docFileName}) খুঁজে পাওয়া যায়নি — প্লট ও ক্যালিব্রেশন রিস্টোর হয়েছে, অনুগ্রহ করে 'ফাইল রিলিংক' করুন"
+                )
+            }
             return
         }
         renderJob?.cancel()
@@ -1426,6 +1660,7 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
             _uiState.update {
                 it.copy(
                     isLoadingPdf = true,
+                    isMissingRelinkFile = false,
                     activeProjectId = project.id,
                     statusMessage = "সংরক্ষিত মৌজা কাজ লোড হচ্ছে..."
                 )
@@ -1445,8 +1680,9 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
                     }
                 } else 1
 
+                val safePage = project.pageIndex.coerceIn(0, (pageCnt - 1).coerceAtLeast(0))
                 val base = MouzaPdfEngine.renderBaseDocument(
-                    appContext, docFile, project.isPdf, project.pageIndex.coerceIn(0, (pageCnt - 1).coerceAtLeast(0)), ultraHd = true
+                    appContext, docFile, project.isPdf, safePage, ultraHd = false
                 )
 
                 val aspect = base.pdfPageHeightPts.toFloat() / base.pdfPageWidthPts.toFloat().coerceAtLeast(1f)
@@ -1540,11 +1776,68 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
                         statusMessage = "রিস্টোর সম্পন্ন: ${project.title} (${restoredPlots.size}টি দাগ)"
                     )
                 }
+                if (project.isPdf && pageCnt > 1) {
+                    loadMultiPageThumbnails(docFile, pageCnt)
+                }
+
+                // Background HD upgrade after fast preview renders
+                val projFile = docFile
+                val projIsPdf = project.isPdf
+                viewModelScope.launch {
+                    runCatching {
+                        MouzaPdfEngine.renderBaseDocument(appContext, projFile, projIsPdf, safePage, ultraHd = true)
+                    }.onSuccess { hdRes ->
+                        _uiState.update { st ->
+                            if (activeDocFile?.absolutePath == projFile.absolutePath && st.currentPage == safePage) {
+                                st.copy(displayBitmap = hdRes.bitmap, hdReady = true, isRenderingHd = false)
+                            } else st
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isLoadingPdf = false,
                         statusMessage = "রিস্টোর ব্যর্থ: ${e.localizedMessage ?: "ত্রুটি"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun relinkProjectDocumentUri(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingPdf = true, statusMessage = "হারানো ফাইল রিলিংক হচ্ছে...") }
+            try {
+                val displayName = resolveFileName(uri)
+                val mime = appContext.contentResolver.getType(uri)
+                val info = MouzaPdfEngine.copyDocumentToCache(appContext, uri, displayName, mime)
+                activeDocFile = info.tempFile
+                activeIsPdf = info.isPdf
+                val targetPage = _uiState.value.currentPage.coerceIn(0, (info.pageCount - 1).coerceAtLeast(0))
+                _uiState.update {
+                    it.copy(
+                        isMissingRelinkFile = false,
+                        fileName = info.fileName,
+                        isPdf = info.isPdf,
+                        pageCount = info.pageCount,
+                        currentPage = targetPage,
+                        pdfPageWidthPts = info.baseWidthPts,
+                        pdfPageHeightPts = info.baseHeightPts
+                    )
+                }
+                if (info.isPdf && info.pageCount > 1) {
+                    loadMultiPageThumbnails(info.tempFile, info.pageCount)
+                }
+                loadPageInternal(targetPage)
+                _uiState.value.activeProjectId?.let {
+                    saveMouzaProject(_uiState.value.khatianTitle.ifBlank { info.fileName })
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingPdf = false,
+                        statusMessage = "ফাইল রিলিংক ব্যর্থ: ${e.localizedMessage ?: "ত্রুটি"}"
                     )
                 }
             }
@@ -1583,7 +1876,7 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
                 }
                 activeKhatianFile = destFile
                 activeKhatianIsPdf = info.isPdf
-                val preview = MouzaPdfEngine.renderBaseDocument(appContext, destFile, info.isPdf, 0, ultraHd = true)
+                val fastPreview = MouzaPdfEngine.renderBaseDocument(appContext, destFile, info.isPdf, 0, ultraHd = false)
                 _uiState.update {
                     it.copy(
                         isLoadingKhatian = false,
@@ -1591,10 +1884,20 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
                         khatianIsPdf = info.isPdf,
                         khatianPageCount = info.pageCount,
                         khatianCurrentPage = 0,
-                        khatianPreviewBitmap = preview.bitmap,
+                        khatianPreviewBitmap = fastPreview.bitmap,
                         khatianTitle = it.khatianTitle.ifBlank { info.fileName.substringBeforeLast('.') },
                         statusMessage = "খতিয়ান আপলোড সম্পন্ন — এখন দাগ নং যোগ করে ম্যাপে খুঁজুন"
                     )
+                }
+                val hdPreview = runCatching {
+                    MouzaPdfEngine.renderBaseDocument(appContext, destFile, info.isPdf, 0, ultraHd = true)
+                }.getOrNull()
+                if (hdPreview != null) {
+                    _uiState.update { st ->
+                        if (st.khatianCurrentPage == 0 && activeKhatianFile?.absolutePath == destFile.absolutePath) {
+                            st.copy(khatianPreviewBitmap = hdPreview.bitmap)
+                        } else st
+                    }
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -1613,7 +1916,7 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingKhatian = true) }
             runCatching {
-                MouzaPdfEngine.renderBaseDocument(appContext, file, true, pageIndex, ultraHd = true)
+                MouzaPdfEngine.renderBaseDocument(appContext, file, true, pageIndex, ultraHd = false)
             }.onSuccess { rendered ->
                 _uiState.update {
                     it.copy(
@@ -1621,6 +1924,16 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
                         khatianCurrentPage = pageIndex,
                         khatianPreviewBitmap = rendered.bitmap
                     )
+                }
+                val hd = runCatching {
+                    MouzaPdfEngine.renderBaseDocument(appContext, file, true, pageIndex, ultraHd = true)
+                }.getOrNull()
+                if (hd != null) {
+                    _uiState.update { st ->
+                        if (st.khatianCurrentPage == pageIndex && activeKhatianFile?.absolutePath == file.absolutePath) {
+                            st.copy(khatianPreviewBitmap = hd.bitmap)
+                        } else st
+                    }
                 }
             }.onFailure {
                 _uiState.update { it.copy(isLoadingKhatian = false) }
@@ -1929,12 +2242,11 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
             try {
                 val path = withContext(Dispatchers.IO) {
                     if (asPdf) {
-                        MouzaN01Extensions.exportCleanedPdf(appContext, bmp, _uiState.value.fileName).absolutePath
+                        val res = ExportStreamWriter.savePdfBitmap(appContext, bmp, "Mouza_Cleaned_${System.currentTimeMillis()}")
+                        res.displayPath
                     } else {
-                        val dir = File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "CleanedMouzaDocs").apply { mkdirs() }
-                        val f = File(dir, "Cleaned_${System.currentTimeMillis()}.png")
-                        FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
-                        f.absolutePath
+                        val res = ExportStreamWriter.savePngBitmap(appContext, bmp, "Mouza_Cleaned_${System.currentTimeMillis()}")
+                        res.displayPath
                     }
                 }
                 _uiState.update { it.copy(isExporting = false, statusMessage = "পরিষ্কার নকশা সেভ হয়েছে: $path") }
@@ -2169,14 +2481,121 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
             return
         }
         viewModelScope.launch {
-            val path = withContext(Dispatchers.IO) {
+            val res = withContext(Dispatchers.IO) {
                 val csv = GeometryAndAccuracyEngine.exportParcelTableCsv(rows, _uiState.value.fileName.ifBlank { "Mouza Parcel Table" })
-                val dir = File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "ParcelTables").apply { mkdirs() }
-                val f = File(dir, "Parcel_Table_${System.currentTimeMillis()}.csv")
-                f.writeText(csv)
-                f.absolutePath
+                ExportStreamWriter.saveBinaryFileToDownloadsWithResult(
+                    context = appContext,
+                    bytes = csv.toByteArray(Charsets.UTF_8),
+                    fileName = "Parcel_Table_${System.currentTimeMillis()}.csv",
+                    mimeType = "text/csv",
+                    subFolder = "BhumiSebaDigital"
+                )
             }
-            _uiState.update { it.copy(statusMessage = "পার্সেল টেবিল CSV সেভ হয়েছে: $path") }
+            _uiState.update { it.copy(statusMessage = "পার্সেল টেবিল CSV সেভ হয়েছে: ${res.displayPath}") }
+        }
+    }
+
+    fun exportParcelTablePdfFile() {
+        val rows = buildParcelTableRows()
+        if (rows.isEmpty()) {
+            _uiState.update { it.copy(statusMessage = "রপ্তানির আগে কমপক্ষে ১টি দাগ সিলেক্ট করুন") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true, statusMessage = "পার্সেল টেবিল PDF তৈরি হচ্ছে...") }
+            try {
+                val profile = prefs.surveyorProfileFlow.first()
+                val res = withContext(Dispatchers.IO) {
+                    MouzaN01Extensions.exportParcelTablePdf(
+                        context = appContext,
+                        rows = rows,
+                        title = _uiState.value.khatianTitle.ifBlank { _uiState.value.fileName.ifBlank { "মৌজা শিট" } },
+                        settings = _uiState.value.globalSettings,
+                        surveyorProfile = profile
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        lastSavedPath = res.displayPath,
+                        statusMessage = "পার্সেল টেবিল PDF সেভ হয়েছে: ${res.displayPath}"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isExporting = false, statusMessage = "রপ্তানি ব্যর্থ: ${e.localizedMessage}") }
+            }
+        }
+    }
+
+    /** N05 §5.15: One-Click Client Share Pack ZIP (Annotated PDF + Parcel CSV + Accuracy Note) */
+    fun exportSharePackZip() {
+        val state = _uiState.value
+        val src = state.displayBitmap
+        val rows = buildParcelTableRows()
+        if (src == null || rows.isEmpty()) {
+            _uiState.update { it.copy(statusMessage = "শেয়ার প্যাক তৈরি করতে আগে নকশা ও অন্তত ১টি দাগ সিলেক্ট করুন") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true, statusMessage = "শেয়ার প্যাক ZIP তৈরি হচ্ছে...") }
+            try {
+                val profile = prefs.surveyorProfileFlow.first()
+                val res = withContext(Dispatchers.IO) {
+                    val annotatedPdf = MouzaN01Extensions.exportNonDestructiveAnnotatedPdf(
+                        context = appContext,
+                        sourceBitmap = src,
+                        plots = state.selectedPlots,
+                        parcelRows = rows,
+                        title = state.khatianTitle.ifBlank { state.fileName.ifBlank { "মৌজা শিট" } },
+                        scale = state.selectedScale,
+                        pageWidthPts = state.pdfPageWidthPts,
+                        pageHeightPts = state.pdfPageHeightPts,
+                        scaleXMult = state.calibrationScaleX,
+                        scaleYMult = state.calibrationScaleY,
+                        surveyorProfile = profile,
+                        settings = state.globalSettings
+                    )
+                    val csv = GeometryAndAccuracyEngine.exportParcelTableCsv(rows, state.fileName.ifBlank { "Mouza_SharePack" })
+                    val readme = """
+                        ভূমি সেবা ডিজিটাল — ক্লায়েন্ট শেয়ার প্যাক
+                        নকশা: ${state.fileName.ifBlank { "মৌজা শিট" }}
+                        দাগ সংখ্যা: ${rows.size}
+                        স্কেল: ${state.selectedScale.labelBn} (${state.selectedScale.ratioLabel})
+                        সার্ভেয়ার: ${profile.name} (${profile.phone})
+                        সতর্কতা: ব্যক্তিগত ব্যবহারের কপি — সরকারি রেজিস্টার/রেকর্ড নয়; নিবন্ধিত দলিল/সরকারি পর্চাই আইনত গ্রাহ্য।
+                    """.trimIndent()
+                    val zipOut = ByteArrayOutputStream()
+                    ZipOutputStream(zipOut).use { zip ->
+                        zip.putNextEntry(ZipEntry("Mouza_Annotated.pdf"))
+                        zip.write(annotatedPdf.readBytes())
+                        zip.closeEntry()
+
+                        zip.putNextEntry(ZipEntry("Parcel_Schedule.csv"))
+                        zip.write(csv.toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+
+                        zip.putNextEntry(ZipEntry("README_BhumiSeba.txt"))
+                        zip.write(readme.toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+                    }
+                    ExportStreamWriter.saveBinaryFileToDownloadsWithResult(
+                        context = appContext,
+                        bytes = zipOut.toByteArray(),
+                        fileName = "Bhumi_SharePack_${System.currentTimeMillis()}.zip",
+                        mimeType = "application/zip",
+                        subFolder = "BhumiSebaDigital"
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        lastSavedPath = res.displayPath,
+                        statusMessage = "ক্লায়েন্ট শেয়ার প্যাক ZIP সেভ হয়েছে: ${res.displayPath}"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isExporting = false, statusMessage = "শেয়ার প্যাক ব্যর্থ: ${e.localizedMessage}") }
+            }
         }
     }
 

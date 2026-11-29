@@ -445,4 +445,214 @@ object PolygonDividerEngine {
         }
         return ExportedFileResult(res.uri, res.displayPath)
     }
+
+    data class BoundaryMoveAdjustmentResult(
+        val updatedVertices: List<PolygonVertex>,
+        val edgeIndex: Int,
+        val shiftDistanceFt: Double,
+        val areaBeforeDecimal: Double,
+        val areaAfterDecimal: Double,
+        val achievedDeltaDecimal: Double
+    )
+
+    data class FitAreaResult(
+        val parcelVertices: List<PolygonVertex>,
+        val targetDecimal: Double,
+        val actualDecimal: Double,
+        val widthFt: Double,
+        val heightFt: Double,
+        val insideBounds: Boolean
+    )
+
+    /**
+     * N05 §5.1 — Boundary Move: shifts a selected boundary edge parallel to itself along its outward
+     * normal so that polygon area changes by exact target `deltaDecimal` (শতক, +/-).
+     */
+    fun adjustBoundaryByTargetDeltaDecimal(
+        poly: List<PolygonVertex>,
+        edgeIndex: Int,
+        deltaDecimal: Double
+    ): BoundaryMoveAdjustmentResult {
+        if (poly.size < 3) {
+            return BoundaryMoveAdjustmentResult(poly, 0, 0.0, 0.0, 0.0, 0.0)
+        }
+        val n = poly.size
+        val idxA = edgeIndex.mod(n)
+        val idxB = (idxA + 1) % n
+        val a = poly[idxA]
+        val b = poly[idxB]
+        val edgeDx = b.x - a.x
+        val edgeDy = b.y - a.y
+        val edgeLen = hypot(edgeDx, edgeDy).coerceAtLeast(1e-6)
+
+        val beforeSqFt = polygonAreaSqFt(poly)
+        val beforeDec = beforeSqFt / 435.6
+        if (abs(deltaDecimal) < 1e-6) {
+            return BoundaryMoveAdjustmentResult(poly, idxA, 0.0, beforeDec, beforeDec, 0.0)
+        }
+
+        // Determine outward normal reliably regardless of CW/CCW vertex order
+        var nx = edgeDy / edgeLen
+        var ny = -edgeDx / edgeLen
+        val testShiftPoly = poly.mapIndexed { i, v ->
+            if (i == idxA || i == idxB) PolygonVertex(v.x + nx * 0.5, v.y + ny * 0.5) else v
+        }
+        if (polygonAreaSqFt(testShiftPoly) < beforeSqFt) {
+            nx = -nx
+            ny = -ny
+        }
+
+        val targetSqFt = (beforeSqFt + deltaDecimal * 435.6).coerceAtLeast(1.0)
+        fun evalAtShift(d: Double): List<PolygonVertex> = poly.mapIndexed { i, v ->
+            if (i == idxA || i == idxB) PolygonVertex(v.x + nx * d, v.y + ny * d) else v
+        }
+
+        var lo: Double
+        var hi: Double
+        if (targetSqFt >= beforeSqFt) {
+            lo = 0.0
+            hi = max(1.0, (targetSqFt - beforeSqFt) / edgeLen * 2.0 + 10.0)
+            var guard = 0
+            while (polygonAreaSqFt(evalAtShift(hi)) < targetSqFt && guard++ < 16) {
+                hi *= 2.0
+            }
+        } else {
+            hi = 0.0
+            lo = -max(1.0, (beforeSqFt - targetSqFt) / edgeLen * 2.0 + 10.0)
+            var guard = 0
+            while (polygonAreaSqFt(evalAtShift(lo)) > targetSqFt && guard++ < 12) {
+                lo *= 1.5
+            }
+        }
+
+        repeat(42) {
+            val mid = 0.5 * (lo + hi)
+            val areaMid = polygonAreaSqFt(evalAtShift(mid))
+            if (areaMid < targetSqFt) lo = mid else hi = mid
+        }
+        val bestShift = 0.5 * (lo + hi)
+        val finalPoly = evalAtShift(bestShift)
+        val afterDec = polygonAreaSqFt(finalPoly) / 435.6
+        return BoundaryMoveAdjustmentResult(
+            updatedVertices = finalPoly,
+            edgeIndex = idxA,
+            shiftDistanceFt = bestShift,
+            areaBeforeDecimal = beforeDec,
+            areaAfterDecimal = afterDec,
+            achievedDeltaDecimal = afterDec - beforeDec
+        )
+    }
+
+    /**
+     * N05 §5.2 — Fit Area: fits a rectangular-proportioned parcel of target area (`targetDecimal` শতক)
+     * anchored at a corner of `boundsPoly` and clipped strictly inside the outer boundary polygon.
+     */
+    fun fitTargetRectangleParcel(
+        boundsPoly: List<PolygonVertex>,
+        targetDecimal: Double,
+        anchorCornerIndex: Int = 0,
+        aspectRatio: Double = 1.5
+    ): FitAreaResult {
+        if (boundsPoly.size < 3 || targetDecimal <= 0.0) {
+            return FitAreaResult(boundsPoly, targetDecimal, 0.0, 0.0, 0.0, false)
+        }
+        val totalSqFt = polygonAreaSqFt(boundsPoly)
+        val targetSqFt = (targetDecimal * 435.6).coerceAtMost(totalSqFt)
+        val anchor = boundsPoly[anchorCornerIndex.mod(boundsPoly.size)]
+        val cx = boundsPoly.map { it.x }.average()
+        val cy = boundsPoly.map { it.y }.average()
+        val dirX = if (cx >= anchor.x) 1.0 else -1.0
+        val dirY = if (cy >= anchor.y) 1.0 else -1.0
+
+        val safeRatio = aspectRatio.coerceIn(0.25, 6.0)
+        val baseW = kotlin.math.sqrt(targetSqFt * safeRatio)
+        val baseH = targetSqFt / baseW.coerceAtLeast(1e-6)
+
+        val maxSpanX = (boundsPoly.maxOf { it.x } - boundsPoly.minOf { it.x }).coerceAtLeast(1.0)
+        val maxSpanY = (boundsPoly.maxOf { it.y } - boundsPoly.minOf { it.y }).coerceAtLeast(1.0)
+        val maxScale = max(maxSpanX / baseW, maxSpanY / baseH) * 2.5
+
+        fun clippedAt(scale: Double): List<PolygonVertex> {
+            val x1 = anchor.x
+            val x2 = anchor.x + dirX * baseW * scale
+            val y1 = anchor.y
+            val y2 = anchor.y + dirY * baseH * scale
+            return clipPolygonToAxisRect(
+                boundsPoly,
+                min(x1, x2),
+                max(x1, x2),
+                min(y1, y2),
+                max(y1, y2)
+            )
+        }
+
+        var lo = 0.0
+        var hi = max(1.5, maxScale)
+        repeat(42) {
+            val mid = 0.5 * (lo + hi)
+            val area = polygonAreaSqFt(clippedAt(mid))
+            if (area < targetSqFt) lo = mid else hi = mid
+        }
+        val bestScale = 0.5 * (lo + hi)
+        val fitted = clippedAt(bestScale)
+        val actualArea = polygonAreaSqFt(fitted)
+        val wFt = if (fitted.isEmpty()) 0.0 else fitted.maxOf { it.x } - fitted.minOf { it.x }
+        val hFt = if (fitted.isEmpty()) 0.0 else fitted.maxOf { it.y } - fitted.minOf { it.y }
+        return FitAreaResult(
+            parcelVertices = fitted,
+            targetDecimal = targetDecimal,
+            actualDecimal = actualArea / 435.6,
+            widthFt = wFt,
+            heightFt = hFt,
+            insideBounds = fitted.size >= 3
+        )
+    }
+
+    private fun clipPolygonToAxisRect(
+        poly: List<PolygonVertex>,
+        minX: Double,
+        maxX: Double,
+        minY: Double,
+        maxY: Double
+    ): List<PolygonVertex> {
+        fun clipEdge(
+            pts: List<PolygonVertex>,
+            inside: (PolygonVertex) -> Boolean,
+            intersect: (PolygonVertex, PolygonVertex) -> PolygonVertex
+        ): List<PolygonVertex> {
+            if (pts.isEmpty()) return emptyList()
+            val out = ArrayList<PolygonVertex>()
+            var s = pts.last()
+            for (e in pts) {
+                val eIn = inside(e)
+                val sIn = inside(s)
+                if (eIn) {
+                    if (!sIn) out.add(intersect(s, e))
+                    out.add(e)
+                } else if (sIn) {
+                    out.add(intersect(s, e))
+                }
+                s = e
+            }
+            return out
+        }
+
+        var res = clipEdge(poly, { it.x >= minX }) { a, b ->
+            val t = (minX - a.x) / (b.x - a.x).let { if (abs(it) < 1e-9) 1e-9 else it }
+            PolygonVertex(minX, a.y + t * (b.y - a.y))
+        }
+        res = clipEdge(res, { it.x <= maxX }) { a, b ->
+            val t = (maxX - a.x) / (b.x - a.x).let { if (abs(it) < 1e-9) 1e-9 else it }
+            PolygonVertex(maxX, a.y + t * (b.y - a.y))
+        }
+        res = clipEdge(res, { it.y >= minY }) { a, b ->
+            val t = (minY - a.y) / (b.y - a.y).let { if (abs(it) < 1e-9) 1e-9 else it }
+            PolygonVertex(a.x + t * (b.x - a.x), minY)
+        }
+        res = clipEdge(res, { it.y <= maxY }) { a, b ->
+            val t = (maxY - a.y) / (b.y - a.y).let { if (abs(it) < 1e-9) 1e-9 else it }
+            PolygonVertex(a.x + t * (b.x - a.x), maxY)
+        }
+        return res
+    }
 }

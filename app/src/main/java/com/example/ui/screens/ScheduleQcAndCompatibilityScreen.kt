@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,9 @@ import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.TealSecondary
 import com.example.ui.theme.neuSurface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ScheduleQcAndCompatibilityScreen(
@@ -64,6 +68,7 @@ fun ScheduleQcAndCompatibilityScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember(context) { MasterCadRepository.getInstance(context) }
     val snap by repo.snapshot.collectAsStateWithLifecycle()
 
@@ -213,51 +218,61 @@ fun ScheduleQcAndCompatibilityScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Button(
                                         onClick = {
-                                            val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
-                                                title = "তফসিল ও চৌহদ্দি — মৌজা $mouza",
-                                                stampValueLabel = "তফসিল খসড়া (১০০ টাকা শৈলী)",
-                                                serialTag = "DAG-$dagNo",
-                                                bodyText = scheduleText
-                                            )
-                                            val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Land_Schedule_${dagNo}")
-                                            toast = "ভিন্টেজ PDF সেভ: ${res.displayPath}"
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
+                                                    title = "তফসিল ও চৌহদ্দি — মৌজা $mouza",
+                                                    stampValueLabel = "তফসিল খসড়া (১০০ টাকা শৈলী)",
+                                                    serialTag = "DAG-$dagNo",
+                                                    bodyText = scheduleText
+                                                )
+                                                val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Land_Schedule_${dagNo}")
+                                                withContext(Dispatchers.Main) { toast = "ভিন্টেজ PDF সেভ: ${res.displayPath}" }
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                         modifier = Modifier.weight(1f).testTag("sched_pdf_btn")
                                     ) { Text("PDF") }
                                     OutlinedButton(
                                         onClick = {
-                                            val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
-                                                title = "তফসিল ও চৌহদ্দি — মৌজা $mouza",
-                                                stampValueLabel = "তফসিল খসড়া (১০০ টাকা শৈলী)",
-                                                serialTag = "DAG-$dagNo",
-                                                bodyText = scheduleText
-                                            )
-                                            val res = ExportStreamWriter.savePngBitmap(context, bmp, "Land_Schedule_${dagNo}")
-                                            toast = "ভিন্টেজ PNG সেভ: ${res.displayPath}"
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
+                                                    title = "তফসিল ও চৌহদ্দি — মৌজা $mouza",
+                                                    stampValueLabel = "তফসিল খসড়া (১০০ টাকা শৈলী)",
+                                                    serialTag = "DAG-$dagNo",
+                                                    bodyText = scheduleText
+                                                )
+                                                val res = ExportStreamWriter.savePngBitmap(context, bmp, "Land_Schedule_${dagNo}")
+                                                withContext(Dispatchers.Main) { toast = "ভিন্টেজ PNG সেভ: ${res.displayPath}" }
+                                            }
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) { Text("PNG") }
                                     Button(
                                         onClick = {
-                                            val docx = DocumentAndReportEngine.buildDocxBytes("Land Schedule $mouza Dag $dagNo", scheduleText)
-                                            val res = DocumentAndReportEngine.saveBinaryDocument(context, "Land_Schedule_${dagNo}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", docx)
-                                            toast = "DOCX সেভ: ${res.displayPath}"
+                                            scope.launch(Dispatchers.IO) {
+                                                val docx = DocumentAndReportEngine.buildDocxBytes("Land Schedule $mouza Dag $dagNo", scheduleText)
+                                                val res = DocumentAndReportEngine.saveBinaryDocument(context, "Land_Schedule_${dagNo}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", docx)
+                                                withContext(Dispatchers.Main) { toast = "DOCX সেভ: ${res.displayPath}" }
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
                                         modifier = Modifier.weight(1f)
                                     ) { Text("DOCX") }
                                     OutlinedButton(
                                         onClick = {
-                                            val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
-                                                title = "তফসিল ও চৌহদ্দি — মৌজা $mouza",
-                                                stampValueLabel = "তফসিল খসড়া",
-                                                serialTag = "DAG-$dagNo",
-                                                bodyText = scheduleText
-                                            )
-                                            val pCopy = bmp.copy(Bitmap.Config.ARGB_8888, false)
-                                            bmp.recycle()
-                                            UniversalExportEngine.printBitmapDocument(context, "Land_Schedule_$dagNo", pCopy)
+                                            scope.launch(Dispatchers.IO) {
+                                                val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
+                                                    title = "তফসিল ও চৌহদ্দি — মৌজা $mouza",
+                                                    stampValueLabel = "তফসিল খসড়া",
+                                                    serialTag = "DAG-$dagNo",
+                                                    bodyText = scheduleText
+                                                )
+                                                val pCopy = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                                                bmp.recycle()
+                                                withContext(Dispatchers.Main) {
+                                                    UniversalExportEngine.printBitmapDocument(context, "Land_Schedule_$dagNo", pCopy)
+                                                }
+                                            }
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) { Text("Print") }
@@ -316,18 +331,21 @@ fun ScheduleQcAndCompatibilityScreen(
 
                                 Button(
                                     onClick = {
-                                        val body = buildString {
-                                            appendLine(qcReport.discrepancySummaryBn)
-                                            appendLine()
-                                            qcReport.checks.forEach { c ->
-                                                appendLine("[${c.status}] ${c.categoryBn}")
-                                                appendLine("  Measured: ${c.measuredValue} (Limit: ${c.thresholdOrRef})")
-                                                appendLine("  Note: ${c.recommendationBn}")
+                                        val qcCopy = qcReport
+                                        scope.launch(Dispatchers.IO) {
+                                            val body = buildString {
+                                                appendLine(qcCopy.discrepancySummaryBn)
+                                                appendLine()
+                                                qcCopy.checks.forEach { c ->
+                                                    appendLine("[${c.status}] ${c.categoryBn}")
+                                                    appendLine("  Measured: ${c.measuredValue} (Limit: ${c.thresholdOrRef})")
+                                                    appendLine("  Note: ${c.recommendationBn}")
+                                                }
                                             }
+                                            val bmp = UniversalExportEngine.renderDocumentReportBitmap("Survey Quality Control Audit", "Score: ${qcCopy.overallScorePct}%", body)
+                                            val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Survey_QC_Audit_${System.currentTimeMillis()}")
+                                            withContext(Dispatchers.Main) { toast = "QC অডিট PDF সেভ: ${res.displayPath}" }
                                         }
-                                        val bmp = UniversalExportEngine.renderDocumentReportBitmap("Survey Quality Control Audit", "Score: ${qcReport.overallScorePct}%", body)
-                                        val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Survey_QC_Audit_${System.currentTimeMillis()}")
-                                        toast = "QC অডিট PDF সেভ: ${res.displayPath}"
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
                                     modifier = Modifier.fillMaxWidth()
@@ -346,25 +364,29 @@ fun ScheduleQcAndCompatibilityScreen(
                                 Text("সর্বজনীন ফাইল সামঞ্জস্য ও Master Project ZIP (Module 17)", fontWeight = FontWeight.Bold)
                                 Button(
                                     onClick = {
-                                        val histText = snap.historicalDeeds.firstOrNull()?.let {
-                                            FieldIoQualityAndDeedEngine.buildFaithfulHistoricalReproduction(it)
-                                        } ?: scheduleText
-                                        val zipBytes = FieldIoQualityAndDeedEngine.buildMasterProjectBundleZip(
-                                            projectTitle = snap.projectTitle,
-                                            entities = snap.entities,
-                                            dimensions = snap.dimensions,
-                                            layers = snap.layers,
-                                            cogoPoints = snap.cogoPoints,
-                                            deedDraftText = histText,
-                                            scheduleText = scheduleText
-                                        )
-                                        val res = DocumentAndReportEngine.saveBinaryDocument(
-                                            context = context,
-                                            fileNameWithExt = "Bhumi_Master_Project_${System.currentTimeMillis()}.zip",
-                                            mimeType = "application/zip",
-                                            bytes = zipBytes
-                                        )
-                                        toast = "Master ZIP সেভ: ${res.displayPath}"
+                                        val snapCopy = snap
+                                        val schedCopy = scheduleText
+                                        scope.launch(Dispatchers.IO) {
+                                            val histText = snapCopy.historicalDeeds.firstOrNull()?.let {
+                                                FieldIoQualityAndDeedEngine.buildFaithfulHistoricalReproduction(it)
+                                            } ?: schedCopy
+                                            val zipBytes = FieldIoQualityAndDeedEngine.buildMasterProjectBundleZip(
+                                                projectTitle = snapCopy.projectTitle,
+                                                entities = snapCopy.entities,
+                                                dimensions = snapCopy.dimensions,
+                                                layers = snapCopy.layers,
+                                                cogoPoints = snapCopy.cogoPoints,
+                                                deedDraftText = histText,
+                                                scheduleText = schedCopy
+                                            )
+                                            val res = DocumentAndReportEngine.saveBinaryDocument(
+                                                context = context,
+                                                fileNameWithExt = "Bhumi_Master_Project_${System.currentTimeMillis()}.zip",
+                                                mimeType = "application/zip",
+                                                bytes = zipBytes
+                                            )
+                                            withContext(Dispatchers.Main) { toast = "Master ZIP সেভ: ${res.displayPath}" }
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                     modifier = Modifier.fillMaxWidth().testTag("export_master_zip_btn")
