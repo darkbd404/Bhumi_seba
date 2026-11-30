@@ -367,7 +367,9 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
     fun renderDeedDraftBitmap(
         doc: DeedDraftDocument,
         profile: SurveyorProfile = SurveyorProfile(),
-        overridePaperConfig: PaperEngineConfig? = null
+        overridePaperConfig: PaperEngineConfig? = null,
+        context: Context? = null,
+        pageSize: String = "A4"
     ): Bitmap {
         val text = buildDeedText(doc, profile)
         val effConfig = overridePaperConfig ?: doc.paperConfig ?: VintagePaperRenderer.defaultConfig
@@ -377,7 +379,9 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
             serialTag = "নং- ${doc.id.take(8).uppercase()}",
             bodyText = text,
             disclaimer = if (doc.languageBn) LEGAL_DRAFT_DISCLAIMER_BN else LEGAL_DRAFT_DISCLAIMER_EN,
-            paperConfig = effConfig
+            paperConfig = effConfig,
+            context = context,
+            pageSize = pageSize
         )
     }
 
@@ -388,7 +392,9 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
         serialTag: String = "BD-DEED-DRAFT",
         bodyText: String,
         disclaimer: String = LEGAL_DRAFT_DISCLAIMER_BN,
-        paperConfig: PaperEngineConfig = VintagePaperRenderer.defaultConfig
+        paperConfig: PaperEngineConfig = VintagePaperRenderer.defaultConfig,
+        context: Context? = null,
+        pageSize: String = "A4"
     ): Bitmap {
         val wrappedLines = mutableListOf<String>()
         bodyText.lines().forEach { raw ->
@@ -404,12 +410,13 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
             }
         }
         val w = 1654
+        val minH = if (pageSize.equals("Legal", ignoreCase = true)) 2722 else 2339
         val lineH = 34
-        val h = maxOf(2339, 440 + wrappedLines.size * lineH)
+        val h = maxOf(minH, 460 + wrappedLines.size * lineH)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        var y = VintagePaperRenderer.drawAgedStampPaperBackground(
+        val baseStartY = VintagePaperRenderer.drawAgedStampPaperBackground(
             canvas = canvas,
             w = w,
             h = h,
@@ -418,56 +425,76 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
             serialTag = serialTag,
             showStampCrest = true,
             config = paperConfig,
+            context = context,
             showLegalDisclaimer = true
         ) + 26f
+
+        val offsetX = (paperConfig.textOffsetX * 3f).coerceIn(-40f, 180f)
+        val offsetY = (paperConfig.textOffsetY * 3f).coerceIn(-60f, 260f)
+        val startX = (68f + offsetX).coerceIn(48f, 260f)
+        var y = (baseStartY + offsetY).coerceIn(110f, h - 200f)
 
         val noticePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = VintagePaperRenderer.INK_RED_SEAL
             textSize = 21f
+            typeface = VintagePaperRenderer.resolveBanglaTypeface(context, paperConfig.fontStyleId, bold = true)
             isFakeBoldText = true
         }
-        canvas.drawText(disclaimer.take(96), 68f, y, noticePaint)
+        canvas.drawText(disclaimer.take(96), startX, y, noticePaint)
         y += 42f
 
         val headingColor = VintagePaperRenderer.inkColorFor(paperConfig, heading = true)
         val bodyColor = VintagePaperRenderer.inkColorFor(paperConfig, heading = false)
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = bodyColor
-            textSize = 24f
-            typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.NORMAL)
-        }
+        val normalTf = VintagePaperRenderer.resolveBanglaTypeface(context, paperConfig.fontStyleId, bold = false)
+        val boldTf = VintagePaperRenderer.resolveBanglaTypeface(context, paperConfig.fontStyleId, bold = true)
+        val bodyPaint = VintagePaperRenderer.createInkPaint(
+            context = context,
+            config = paperConfig,
+            heading = false,
+            textSize = 24f,
+            bold = false
+        )
         wrappedLines.forEach { ln ->
-            val isHeading = ln.startsWith("===") || ln.matches(Regex("^[১২৩৪৫৬৭৮৯1-9]\\.\\s.*"))
-            bodyPaint.isFakeBoldText = isHeading
-            bodyPaint.color = if (isHeading) headingColor else bodyColor
-            canvas.drawText(ln, 68f, y, bodyPaint)
+            if (y < h - 78f) {
+                val isHeading = ln.startsWith("===") || ln.matches(Regex("^[১২৩৪৫৬৭৮৯1-9]\\.\\s.*"))
+                bodyPaint.isFakeBoldText = isHeading
+                bodyPaint.typeface = if (isHeading) boldTf else normalTf
+                bodyPaint.color = if (isHeading) headingColor else bodyColor
+                canvas.drawText(ln, startX, y, bodyPaint)
+            }
             y += lineH
         }
         return bmp
     }
 
-    /** Renders A4 / A3 Survey Report with North Arrow, Scale, Coordinates, QR Verification Block, and Signatures */
+    /** Renders A4 / A3 / Legal Survey Report with 0-7" Ruler Border, Cropped Map Inset, North Arrow, Scale, Coordinates, QR Verification Block, and Signatures */
     fun renderSurveyReportBitmap(
         config: SurveyReportConfig,
-        profile: SurveyorProfile = SurveyorProfile()
+        profile: SurveyorProfile = SurveyorProfile(),
+        overridePaperConfig: PaperEngineConfig = VintagePaperRenderer.defaultConfig,
+        cropInsetBitmap: Bitmap? = null,
+        context: Context? = null
     ): Bitmap {
-        val isA3 = config.pageSize.equals("A3", ignoreCase = true)
+        val (shortSide, longSide) = when {
+            config.pageSize.equals("A3", ignoreCase = true) -> 1754 to 2480
+            config.pageSize.equals("Legal", ignoreCase = true) -> 1240 to 2040
+            else -> 1240 to 1754
+        }
         val isLand = config.orientation.equals("Landscape", ignoreCase = true)
-        val shortSide = if (isA3) 1754 else 1240
-        val longSide = if (isA3) 2480 else 1754
         val w = if (isLand) longSide else shortSide
         val h = if (isLand) shortSide else longSide
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val paperCfg = VintagePaperRenderer.defaultConfig
+        val paperCfg = overridePaperConfig
         if (paperCfg.enabled && paperCfg.preset != PaperPreset.CLEAN_WHITE) {
             VintagePaperRenderer.drawAgedStampPaperBackground(
                 canvas = canvas,
                 w = w,
                 h = h,
                 showStampCrest = false,
-                config = paperCfg.copy(preset = PaperPreset.TORN_BLANK_PARCHMENT),
+                config = paperCfg,
+                context = context,
                 showLegalDisclaimer = false
             )
         } else {
@@ -480,6 +507,7 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
             strokeWidth = 5f
         }
         canvas.drawRect(28f, 28f, w - 28f, h - 28f, borderPaint)
+        VintagePaperRenderer.drawRulerBorder(canvas, w, h, inset = 28f)
 
         // Header banner
         val headerBg = Paint().apply { color = Color.parseColor("#0F6B54") }
@@ -487,12 +515,14 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
 
         val headerTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 36f
+            textSize = 34f
+            typeface = VintagePaperRenderer.resolveBanglaTypeface(context, paperCfg.fontStyleId, bold = true)
             isFakeBoldText = true
         }
         val headerSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#D8F3DC")
-            textSize = 22f
+            textSize = 21f
+            typeface = VintagePaperRenderer.resolveBanglaTypeface(context, paperCfg.fontStyleId, bold = false)
         }
         canvas.drawText(config.title.ifBlank { config.reportType.titleBn }, 56f, 84f, headerTitle)
         canvas.drawText(
@@ -524,27 +554,72 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
             canvas.drawText("N", nx, ny + 34f, nPaint)
         }
 
-        var curY = 204f
-        val sectionTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0F6B54")
-            textSize = 26f
-            isFakeBoldText = true
-        }
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            textSize = 22f
-        }
-        val rowBg = Paint().apply { color = Color.parseColor("#F1F8F5") }
+        val offX = (paperCfg.textOffsetX * 2f).coerceIn(-30f, 140f)
+        val offY = (paperCfg.textOffsetY * 2f).coerceIn(-30f, 180f)
+        var curY = (204f + offY).coerceIn(176f, h * 0.45f)
+        val contentLeft = (56f + offX).coerceIn(44f, 180f)
 
-        fun drawKeyValueBox(heading: String, rows: List<Pair<String, String>>) {
-            canvas.drawText(heading, 56f, curY, sectionTitle)
+        // Optional Cropped Plot / Map Inset Thumbnail Box
+        val insetRightReserve = if (cropInsetBitmap != null && !cropInsetBitmap.isRecycled) 300f else 0f
+        if (cropInsetBitmap != null && !cropInsetBitmap.isRecycled) {
+            val boxW = 264f
+            val boxH = 264f
+            val boxLeft = w - boxW - 56f
+            val boxTop = curY - 12f
+            val insetRect = android.graphics.RectF(boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
+            val cardBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            canvas.drawRoundRect(insetRect, 12f, 12f, cardBg)
+            canvas.drawRoundRect(insetRect, 12f, 12f, borderPaint)
+            val pad = 10f
+            val innerRect = android.graphics.RectF(
+                insetRect.left + pad,
+                insetRect.top + pad,
+                insetRect.right - pad,
+                insetRect.bottom - 34f
+            )
+            canvas.drawBitmap(cropInsetBitmap, null, innerRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            val capP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0F6B54")
+                textSize = 15f
+                typeface = VintagePaperRenderer.resolveBanglaTypeface(context, paperCfg.fontStyleId, bold = true)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("জমির ডিমার্কেশন স্কেচ", insetRect.centerX(), insetRect.bottom - 10f, capP)
+        }
+
+        val sectionTitle = VintagePaperRenderer.createInkPaint(
+            context = context,
+            config = paperCfg,
+            heading = true,
+            textSize = 25f,
+            bold = true
+        )
+        val bodyPaint = VintagePaperRenderer.createInkPaint(
+            context = context,
+            config = paperCfg,
+            heading = false,
+            textSize = 21f,
+            bold = false
+        )
+        val rowBg = Paint().apply {
+            color = if (paperCfg.enabled && paperCfg.preset != PaperPreset.CLEAN_WHITE) {
+                Color.argb(46, 23, 78, 61)
+            } else {
+                Color.parseColor("#F1F8F5")
+            }
+        }
+
+        fun drawKeyValueBox(heading: String, rows: List<Pair<String, String>>, reserveRight: Float = 0f) {
+            val rowRight = (w - 56f - reserveRight).coerceAtLeast(contentLeft + 360f)
+            canvas.drawText(heading, contentLeft, curY, sectionTitle)
             curY += 16f
             rows.forEachIndexed { idx, (k, v) ->
                 if (idx % 2 == 0) {
-                    canvas.drawRect(56f, curY, w - 56f, curY + 40f, rowBg)
+                    canvas.drawRect(contentLeft, curY, rowRight, curY + 40f, rowBg)
                 }
-                canvas.drawText(k, 72f, curY + 28f, bodyPaint)
-                canvas.drawText(v, (w * 0.42f), curY + 28f, bodyPaint)
+                canvas.drawText(k, contentLeft + 14f, curY + 28f, bodyPaint)
+                val valX = contentLeft + (rowRight - contentLeft) * 0.42f
+                PngExporter.drawFittedText(canvas, v, valX, curY + 28f, rowRight - valX - 10f, bodyPaint)
                 curY += 42f
             }
             curY += 22f
@@ -559,7 +634,8 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
                 "মৌজা / জে.এল.:" to "${config.mouza.ifBlank { "-" }} (JL: ${config.jlNumber.ifBlank { "-" }})",
                 "খতিয়ান ও দাগ:" to config.khatianDagSummary.ifBlank { "-" },
                 "তারিখ ও স্কেল:" to "$dateStr • ${config.scaleLabel}"
-            )
+            ),
+            reserveRight = insetRightReserve
         )
 
         drawKeyValueBox(
@@ -572,10 +648,10 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
         )
 
         if (config.remarks.isNotBlank()) {
-            canvas.drawText("৩. সার্ভেয়ার মন্তব্য ও নোট", 56f, curY, sectionTitle)
+            canvas.drawText("৩. সার্ভেয়ার মন্তব্য ও নোট", contentLeft, curY, sectionTitle)
             curY += 34f
             config.remarks.lines().take(8).forEach { ln ->
-                canvas.drawText(ln, 64f, curY, bodyPaint)
+                PngExporter.drawFittedText(canvas, ln, contentLeft + 8f, curY, w - contentLeft - 80f, bodyPaint)
                 curY += 32f
             }
             curY += 18f
@@ -612,14 +688,18 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
         if (config.includeSignatureBlock) {
             val sigY = h - 120f
             val lineP = Paint().apply { color = Color.BLACK; strokeWidth = 2f }
-            canvas.drawLine(64f, sigY, 380f, sigY, lineP)
-            canvas.drawText("সার্ভেয়ার: ${profile.name} (${profile.phone})", 64f, sigY + 28f, bodyPaint)
+            canvas.drawLine(contentLeft, sigY, contentLeft + 320f, sigY, lineP)
+            canvas.drawText("সার্ভেয়ার: ${profile.name} (${profile.phone})", contentLeft, sigY + 28f, bodyPaint)
 
-            canvas.drawLine(460f, sigY, 760f, sigY, lineP)
-            canvas.drawText("মালিক / পক্ষের স্বাক্ষর", 460f, sigY + 28f, bodyPaint)
+            canvas.drawLine(contentLeft + 390f, sigY, contentLeft + 690f, sigY, lineP)
+            canvas.drawText("মালিক / পক্ষের স্বাক্ষর", contentLeft + 390f, sigY + 28f, bodyPaint)
         }
 
-        val footP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.RED; textSize = 18f }
+        val footP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.RED
+            textSize = 18f
+            typeface = VintagePaperRenderer.resolveBanglaTypeface(context, paperCfg.fontStyleId, bold = true)
+        }
         canvas.drawText(
             "অস্বীকৃতি: এটি ব্যক্তিগত ফিল্ড/ডিজিটাল সার্ভে প্রতিবেদন; সরকারি সার্টিফায়েড পর্চা বা নকশা হিসেবে প্রযোজ্য নয়। | Page 1 of 1",
             56f,

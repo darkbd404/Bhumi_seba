@@ -1,13 +1,16 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,7 +66,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,6 +86,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -88,11 +94,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.WorkstationRepository
 import com.example.model.ChainOfTitleEntry
 import com.example.model.KhatianCustomField
 import com.example.model.KhatianDagEntry
 import com.example.model.KhatianOneClickAnalysis
 import com.example.model.KhatianOwnerEntry
+import com.example.model.PaperPreset
 import com.example.ui.components.VintageStampPaperCard
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
@@ -136,6 +144,9 @@ fun CustomKhatianScreen(
     var showCustomFieldDialog by remember { mutableStateOf(false) }
     var showChainDialog by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
+    val repo = remember(context) { WorkstationRepository.getInstance(context) }
+
     val refDocPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -145,9 +156,34 @@ fun CustomKhatianScreen(
         }
     }
 
+    val customPaperPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            viewModel.updatePaperConfig {
+                it.copy(
+                    enabled = true,
+                    preset = if (it.preset == PaperPreset.CLEAN_WHITE) PaperPreset.TORN_KHATIAN_FORM else it.preset,
+                    customPaperUri = uri.toString()
+                )
+            }
+        }
+    }
+
     LaunchedEffect(savedKhatianId) {
         if (!savedKhatianId.isNullOrBlank()) {
             viewModel.loadCustomKhatianById(savedKhatianId)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (savedKhatianId.isNullOrBlank()) {
+            repo.consumeMeasuredPlotHandoff()?.let { h ->
+                viewModel.applyMeasuredPlotHandoff(h)
+            }
         }
     }
 
@@ -877,13 +913,131 @@ fun CustomKhatianScreen(
                 }
             }
 
+            // Antique Paper & Font Customization Card
+            item {
+                val pCfg = state.paperConfig
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .neuSurface(cornerRadius = 18.dp, elevation = 4.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("প্রাচীন খতিয়ান কাগজ ও ফন্ট কাস্টমাইজ", fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            PaperPreset.TORN_KHATIAN_FORM,
+                            PaperPreset.CS_SA_LEDGER,
+                            PaperPreset.TORN_BLANK_PARCHMENT,
+                            PaperPreset.BURNT_DARK_ARCHIVE,
+                            PaperPreset.CLEAN_WHITE
+                        ).forEach { preset ->
+                            FilterChip(
+                                selected = pCfg.preset == preset,
+                                onClick = {
+                                    viewModel.updatePaperConfig {
+                                        it.copy(preset = preset, enabled = preset != PaperPreset.CLEAN_WHITE)
+                                    }
+                                },
+                                label = { Text(preset.labelBn, maxLines = 1) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                customPaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.weight(1f).testTag("khatian_upload_custom_paper")
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (pCfg.customPaperUri != null) "নিজস্ব কাগজ বদলান" else "পুরাতন কাগজ আপলোড", maxLines = 1)
+                        }
+                        if (pCfg.customPaperUri != null) {
+                            TextButton(onClick = { viewModel.updatePaperConfig { it.copy(customPaperUri = null) } }) {
+                                Text("রিসেট")
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "noto_serif" to "Noto Serif",
+                            "noto_sans" to "Noto Sans",
+                            "galada" to "হাতের লেখা"
+                        ).forEach { (id, lbl) ->
+                            FilterChip(
+                                selected = pCfg.fontStyleId == id,
+                                onClick = { viewModel.updatePaperConfig { it.copy(fontStyleId = id) } },
+                                label = { Text(lbl, maxLines = 1) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("কাগজ উজ্জ্বলতা", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = pCfg.paperBrightness,
+                            onValueChange = { v -> viewModel.updatePaperConfig { it.copy(paperBrightness = v) } },
+                            valueRange = 0.7f..1.35f,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("কালি মিশ্রণ (Multiply Blend)", style = MaterialTheme.typography.bodySmall)
+                        Switch(
+                            checked = pCfg.useMultiplyBlend,
+                            onCheckedChange = { on -> viewModel.updatePaperConfig { it.copy(useMultiplyBlend = on) } }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("ওয়াটারমার্ক (ভূমি সেবা ডিজিটাল)", style = MaterialTheme.typography.bodySmall)
+                        Switch(
+                            checked = pCfg.enableWatermark,
+                            onCheckedChange = { on -> viewModel.updatePaperConfig { it.copy(enableWatermark = on) } }
+                        )
+                    }
+                }
+            }
+
             // Section E: Live Vintage Parchment Khatian Preview
             item {
                 VintageStampPaperCard(
                     headerTitle = "${doc.khatianType.ifBlank { "আরএস (RS) খতিয়ান" }} — খতিয়ান নং: ${doc.khatianNumber.ifBlank { "-" }}",
-                    stampBadge = "প্রাচীন খতিয়ান পর্চা শৈলী (খসড়া)",
+                    stampBadge = state.paperConfig.preset.badgeBn,
                     serialNumber = "মৌজা: ${doc.mouzaName.ifBlank { "-" }} (JL ${doc.jlNumber.ifBlank { "-" }})",
-                    disclaimerText = "অস্বীকৃতি: এটি হাতে প্রস্তুতকৃত ডিজিটাল কাস্টম খতিয়ান (অনুকরণ); সরকারি সার্টিফায়েড পর্চা নয়।"
+                    disclaimerText = "অস্বীকৃতি: এটি হাতে প্রস্তুতকৃত ডিজিটাল কাস্টম খতিয়ান (অনুকরণ); সরকারি সার্টিফায়েড পর্চা নয়।",
+                    paperConfig = state.paperConfig
                 ) {
                     Text(
                         text = "জেলা: ${doc.district.ifBlank { "-" }} | উপজেলা: ${doc.upazila.ifBlank { "-" }} | তৌজি: ${doc.tauziNumber.ifBlank { "-" }}",

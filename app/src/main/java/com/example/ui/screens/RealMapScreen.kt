@@ -134,6 +134,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.Timeline
+import com.example.data.WorkstationRepository
+import com.example.engine.DemarcationExportMode
+import com.example.engine.DemarcationReportEngine
 import com.example.engine.LandCalculators
 import com.example.model.MapLayerOption
 import com.example.model.MapMeasureCategory
@@ -176,6 +185,9 @@ import java.util.Locale
 fun RealMapScreen(
     onNavigateBack: () -> Unit,
     savedProjectId: String? = null,
+    onOpenDeedStudio: () -> Unit = {},
+    onOpenCustomKhatian: () -> Unit = {},
+    onOpenReportStudio: () -> Unit = {},
     viewModel: RealMapViewModel = viewModel(),
     modifier: Modifier = Modifier
 ) {
@@ -202,6 +214,9 @@ fun RealMapScreen(
     var showKmzDialog by remember { mutableStateOf(false) }
     var showGpsAvgDialog by remember { mutableStateOf(false) }
     var showImportedParcelsSheet by remember { mutableStateOf(false) }
+    var showPlotMetaDialog by remember { mutableStateOf(false) }
+    var showDemarcationSheet by remember { mutableStateOf(false) }
+    var demarcationPayload by remember { mutableStateOf<MapExportPayload?>(null) }
     var currentCenterLat by remember { mutableDoubleStateOf(23.8103) }
     var currentCenterLon by remember { mutableDoubleStateOf(90.4125) }
     var localToastMessage by remember { mutableStateOf<String?>(null) }
@@ -229,9 +244,12 @@ fun RealMapScreen(
 
     BackHandler(
         enabled = showSavedProjectsSheet || showSaveProjectDialog || showKhatianSheet ||
-            showCoordinateDialog || showKmzDialog || showGpsAvgDialog || showImportedParcelsSheet
+            showCoordinateDialog || showKmzDialog || showGpsAvgDialog || showImportedParcelsSheet ||
+            showPlotMetaDialog || showDemarcationSheet
     ) {
         when {
+            showPlotMetaDialog -> showPlotMetaDialog = false
+            showDemarcationSheet -> showDemarcationSheet = false
             showSaveProjectDialog -> showSaveProjectDialog = false
             showCoordinateDialog -> showCoordinateDialog = false
             showKmzDialog -> showKmzDialog = false
@@ -390,6 +408,14 @@ fun RealMapScreen(
         if (mapReady) {
             webViewRef?.evaluateJavascript(
                 "window.bhumiMap && window.bhumiMap.setHdSharp(${state.hdSharpMode});",
+                null
+            )
+        }
+    }
+    LaunchedEffect(state.showDiagonals, mapReady) {
+        if (mapReady) {
+            webViewRef?.evaluateJavascript(
+                "window.bhumiMap && window.bhumiMap.setShowDiagonals(${state.showDiagonals});",
                 null
             )
         }
@@ -895,6 +921,20 @@ fun RealMapScreen(
                     selected = showKmzDialog,
                     testTag = "map_kmz_export_chip",
                     onClick = { showKmzDialog = true }
+                )
+                UtilityBarChip(
+                    label = if (state.plotDagNumber.isBlank()) "দাগ/মালিক" else "দাগ ${state.plotDagNumber}",
+                    icon = Icons.Rounded.Edit,
+                    selected = state.plotDagNumber.isNotBlank() || state.plotOwnerName.isNotBlank(),
+                    testTag = "map_plot_meta_chip",
+                    onClick = { showPlotMetaDialog = true }
+                )
+                UtilityBarChip(
+                    label = "কর্ণ রেখা",
+                    icon = Icons.Rounded.Timeline,
+                    selected = state.showDiagonals,
+                    testTag = "map_diagonals_chip",
+                    onClick = { viewModel.toggleShowDiagonals() }
                 )
             }
 
@@ -1535,10 +1575,34 @@ fun RealMapScreen(
                         Text("ডাটা", maxLines = 1)
                     }
                     Button(
+                        onClick = {
+                            val wv = webViewRef
+                            if (wv != null) {
+                                wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.getExportPayload();") { rawPayload ->
+                                    demarcationPayload = parseExportPayload(rawPayload)
+                                    showDemarcationSheet = true
+                                }
+                            } else {
+                                showDemarcationSheet = true
+                            }
+                        },
+                        enabled = state.pointCount >= 3 && !state.isExporting,
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .testTag("map_demarcation_sheet_button"),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0)),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Straighten, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("ডিমার্কেশন", maxLines = 1)
+                    }
+                    Button(
                         onClick = { triggerMapExport(false) },
                         enabled = state.pointCount > 0 && !state.isExporting,
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.9f)
                             .testTag("map_export_png_button"),
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                         shape = RoundedCornerShape(14.dp),
@@ -1549,21 +1613,21 @@ fun RealMapScreen(
                         } else {
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text("PNG", maxLines = 1)
                     }
                     Button(
                         onClick = { triggerMapExport(true) },
                         enabled = state.pointCount > 0 && !state.isExporting,
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.9f)
                             .testTag("map_export_pdf_button"),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
                     ) {
                         Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text("PDF", maxLines = 1)
                     }
                 }
@@ -1800,6 +1864,351 @@ fun RealMapScreen(
             onDismiss = { showImportedParcelsSheet = false }
         )
     }
+
+    if (showPlotMetaDialog) {
+        var dagInput by remember(state.plotDagNumber) { mutableStateOf(state.plotDagNumber) }
+        var khatInput by remember(state.plotKhatianNumber) { mutableStateOf(state.plotKhatianNumber) }
+        var ownerInput by remember(state.plotOwnerName) { mutableStateOf(state.plotOwnerName) }
+        AlertDialog(
+            onDismissRequest = { showPlotMetaDialog = false },
+            title = { Text("প্লটের দাগ, খতিয়ান ও মালিকের তথ্য", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = dagInput,
+                        onValueChange = { dagInput = it },
+                        label = { Text("দাগ নং (যেমন: ১০৪২)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = khatInput,
+                        onValueChange = { khatInput = it },
+                        label = { Text("খতিয়ান নং (যেমন: বিএস ৪১২)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = ownerInput,
+                        onValueChange = { ownerInput = it },
+                        label = { Text("মালিকের নাম") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.setPlotMetadata(dagInput, khatInput, ownerInput)
+                    showPlotMetaDialog = false
+                }) {
+                    Text("সংরক্ষণ করুন")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPlotMetaDialog = false }) { Text("বাতিল") }
+            }
+        )
+    }
+
+    if (showDemarcationSheet) {
+        val pts = demarcationPayload?.points.orEmpty()
+        val analysis = remember(pts, state.selectedMouzaScale, state.plotDagNumber, state.plotKhatianNumber, state.plotOwnerName) {
+            if (pts.size >= 3) {
+                DemarcationReportEngine.analyzeLatLonPolygon(
+                    pointsLatLon = pts,
+                    feetPerInch = state.selectedMouzaScale.feetPerInch,
+                    dagNumber = state.plotDagNumber,
+                    khatianNumber = state.plotKhatianNumber,
+                    ownerName = state.plotOwnerName,
+                    sourceName = "${state.selectedLayer.titleEn} Satellite"
+                )
+            } else null
+        }
+
+        ModalBottomSheet(onDismissRequest = { showDemarcationSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "স্যাটেলাইট ডিমার্কেশন ও রিপোর্ট সেন্টার",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "দাগ: ${state.plotDagNumber.ifBlank { "-" }} • খতিয়ান: ${state.plotKhatianNumber.ifBlank { "-" }} • স্কেল ${state.selectedMouzaScale.ratioLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldPrimary
+                        )
+                    }
+                    TextButton(onClick = { showPlotMetaDialog = true }) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("তথ্য")
+                    }
+                }
+
+                if (analysis != null) {
+                    androidx.compose.material3.Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = EmeraldPrimary.copy(alpha = 0.08f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "ক্ষেত্রফল: %.3f শতাংশ • %.3f কাঠা • %.4f একর",
+                                    analysis.areaDecimal, analysis.areaKatha, analysis.areaAcre
+                                ),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldPrimary
+                            )
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%.1f ব.ফু | %.1f m² | %.1f ব.হাত | পরিধি: %.1f ফু",
+                                    analysis.areaSqFt, analysis.areaSqMeters, analysis.areaHatSq, analysis.perimeterFt
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                text = "বাহু: " + analysis.edges.joinToString(" • ") {
+                                    "${it.displayLabel}: ${DemarcationReportEngine.formatFeetInchesDisplay(it.lengthFt, true)}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFB91C1C)
+                            )
+                            if (analysis.diagonals.isNotEmpty()) {
+                                Text(
+                                    text = "কর্ণ (Diagonals): " + analysis.diagonals.joinToString(" • ") {
+                                        "${it.displayLabel}: ${DemarcationReportEngine.formatFeetInchesDisplay(it.lengthFt, true)}"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF92400E)
+                                )
+                            }
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "ত্রিভুজ ও শোলেইস যাচাই পার্থক্য: %.4f ব.ফু • ক্লোজার ত্রুটি: %.4f ফু",
+                                    analysis.areaDiscrepancySqFt, analysis.closureErrorFt
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // 1-Tap Auto-Generate Handoffs
+                    androidx.compose.material3.Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "১-ক্লিকে অটো-জেনারেট (মাপা প্লট থেকে)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        viewModel.buildMeasuredPlotHandoff(pts)?.let { handoff ->
+                                            WorkstationRepository.getInstance(context).setMeasuredPlotHandoff(handoff)
+                                            showDemarcationSheet = false
+                                            onOpenDeedStudio()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("map_handoff_deed"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("দলিল অটো", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                                Button(
+                                    onClick = {
+                                        viewModel.buildMeasuredPlotHandoff(pts)?.let { handoff ->
+                                            WorkstationRepository.getInstance(context).setMeasuredPlotHandoff(handoff)
+                                            showDemarcationSheet = false
+                                            onOpenCustomKhatian()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("map_handoff_khatian"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0)),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("খতিয়ান অটো", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                                Button(
+                                    onClick = {
+                                        viewModel.buildMeasuredPlotHandoff(pts)?.let { handoff ->
+                                            WorkstationRepository.getInstance(context).setMeasuredPlotHandoff(handoff)
+                                            showDemarcationSheet = false
+                                            onOpenReportStudio()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("map_handoff_report"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6A1B9A)),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("রিপোর্ট অটো", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+
+                    val triggerDemarcationExport: (DemarcationExportMode, Boolean) -> Unit = { mode, asPdf ->
+                        val wv = webViewRef
+                        if (wv != null) {
+                            scope.launch {
+                                wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.fitSelectedBounds();", null)
+                                delay(380)
+                                wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.getExportPayload();") { raw ->
+                                    val parsed = parseExportPayload(raw)
+                                    captureWebViewBitmap(context, wv) { bmp ->
+                                        viewModel.exportDemarcationSheet(
+                                            pointsLatLon = parsed.points,
+                                            mode = mode,
+                                            asPdf = asPdf,
+                                            fallbackBitmap = bmp,
+                                            fallbackCropRect = parsed.cropRect
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        showDemarcationSheet = false
+                    }
+
+                    DemarcationExportMode.entries.forEach { mode ->
+                        androidx.compose.material3.Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(mode.labelBn, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(mode.subtitleBn, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = { triggerDemarcationExport(mode, false) },
+                                        enabled = !state.isExporting,
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("PNG")
+                                    }
+                                    Button(
+                                        onClick = { triggerDemarcationExport(mode, true) },
+                                        enabled = !state.isExporting,
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("PDF")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // GIS & CAD Vector Exports (GeoJSON / KML / DXF / KMZ)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.exportSpatialFormat(pts, "geojson")
+                                showDemarcationSheet = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        ) {
+                            Text("GeoJSON", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.exportSpatialFormat(pts, "kml")
+                                showDemarcationSheet = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        ) {
+                            Text("KML", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.exportSpatialFormat(pts, "dxf")
+                                showDemarcationSheet = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        ) {
+                            Text("DXF", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showDemarcationSheet = false
+                                showKmzDialog = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        ) {
+                            Text("KMZ", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "ডিমার্কেশন ও অটো-রিপোর্টের জন্য ম্যাপে কমপক্ষে ৩টি পিন বসান।",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+    }
 }
 
 private data class FullMapStatePayload(
@@ -2004,6 +2413,7 @@ private fun buildCanvasTileMapHtml(initialLayer: MapLayerOption, showLabels: Boo
                 loupeAnim: 1.0,
                 hdSharp: true,
                 hideMeasures: false,
+                showDiagonals: true,
                 parcelSnapMode: false,
                 importedParcels: [],
                 mouzaRatio: '1:3,960',
@@ -2020,6 +2430,13 @@ private fun buildCanvasTileMapHtml(initialLayer: MapLayerOption, showLabels: Boo
                 },
                 userLoc: null
               };
+
+              function formatFeetInches(ft) {
+                const totIn = Math.round(Math.max(0, ft) * 12);
+                const f = Math.floor(totIn / 12);
+                const i = totIn % 12;
+                return f + "'-" + i + '"';
+              }
 
               // Tile cache: key -> { img, state: 'loading'|'ok'|'err' }
               const TC = new Map();
@@ -2315,27 +2732,56 @@ private fun buildCanvasTileMapHtml(initialLayer: MapLayerOption, showLabels: Boo
                     ctx.beginPath();
                     spts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
                     ctx.closePath();
-                    ctx.fillStyle = 'rgba(15, 157, 88, 0.34)';
+                    ctx.fillStyle = 'rgba(15, 157, 88, 0.24)';
                     ctx.fill();
-                    ctx.lineWidth = 3.5;
-                    ctx.strokeStyle = '#ffd54f';
+                    // Crisp white halo under sharp black plot boundary line
+                    ctx.lineWidth = 6.0;
+                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.90)';
+                    ctx.stroke();
+                    ctx.lineWidth = 3.2;
+                    ctx.strokeStyle = '#111827';
                     ctx.stroke();
 
+                    // Triangulation Diagonals
+                    if (state.showDiagonals && spts.length >= 4) {
+                      ctx.save();
+                      ctx.setLineDash([7, 5]);
+                      ctx.lineWidth = 1.9;
+                      ctx.strokeStyle = '#d97706';
+                      for (let k = 2; k <= spts.length - 2; k++) {
+                        ctx.beginPath();
+                        ctx.moveTo(spts[0].x, spts[0].y);
+                        ctx.lineTo(spts[k].x, spts[k].y);
+                        ctx.stroke();
+                        if (showEdgeLabels) {
+                          const dFt = haversineM(pts[0], pts[k]) * 3.280839895;
+                          const mx = (spts[0].x + spts[k].x) / 2;
+                          const my = (spts[0].y + spts[k].y) / 2;
+                          drawLabel(formatFeetInches(dFt), mx, my, 'rgba(146, 64, 14, 0.90)', '#ffffff');
+                        }
+                      }
+                      ctx.restore();
+                    }
+
+                    // Red side-to-side ft-in dimension callouts
                     if (showEdgeLabels) {
                       for (let i = 0; i < pts.length; i++) {
                         const j = (i + 1) % pts.length;
-                        const dM = haversineM(pts[i], pts[j]);
+                        const dFt = haversineM(pts[i], pts[j]) * 3.280839895;
                         const segPx = Math.hypot(spts[j].x - spts[i].x, spts[j].y - spts[i].y);
-                        if (segPx > 36) {
-                          drawLabel((dM * 3.28084).toFixed(1) + "'", (spts[i].x + spts[j].x) / 2, (spts[i].y + spts[j].y) / 2);
+                        if (segPx > 32) {
+                          const mx = (spts[i].x + spts[j].x) / 2;
+                          const my = (spts[i].y + spts[j].y) / 2;
+                          drawLabel(formatFeetInches(dFt), mx, my, '#dc2626', '#ffffff');
                         }
                       }
                     }
                   }
                 }
 
-                // Draw draggable vertex pins (or locked teal markers when finalized)
+                // Draw draggable vertex pins + corner letters (A, B, C...)
                 spts.forEach((p, idx) => {
+                  const vLbl = String.fromCharCode(65 + (idx % 26));
                   if (state.locked) {
                     ctx.beginPath();
                     ctx.arc(p.x, p.y, 7.2, 0, Math.PI * 2);
@@ -2362,6 +2808,18 @@ private fun buildCanvasTileMapHtml(initialLayer: MapLayerOption, showLabels: Boo
                     ctx.lineWidth = 2.8;
                     ctx.strokeStyle = isSel ? '#ffffff' : '#0f6b54';
                     ctx.stroke();
+                  }
+                  if (includeTextLabels && spts.length >= 3) {
+                    ctx.save();
+                    ctx.font = 'bold 11px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+                    ctx.lineWidth = 3;
+                    ctx.strokeText(vLbl, p.x, p.y - 16);
+                    ctx.fillStyle = '#111827';
+                    ctx.fillText(vLbl, p.x, p.y - 16);
+                    ctx.restore();
                   }
                 });
 
@@ -2664,6 +3122,10 @@ private fun buildCanvasTileMapHtml(initialLayer: MapLayerOption, showLabels: Boo
                 },
                 setHdSharp: (enabled) => {
                   state.hdSharp = !!enabled;
+                  scheduleDraw();
+                },
+                setShowDiagonals: (enabled) => {
+                  state.showDiagonals = !!enabled;
                   scheduleDraw();
                 },
                 setMouzaOverlayImage: (dataUrl, widthM, opacity, rotDeg, locked) => {

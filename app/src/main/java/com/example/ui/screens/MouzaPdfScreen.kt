@@ -66,6 +66,10 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Adjust
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import android.net.Uri
+import java.io.File
+import com.example.engine.ExportStreamWriter
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Check
@@ -220,6 +224,22 @@ fun MouzaPdfScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri?.let { viewModel.relinkProjectDocumentUri(it) }
+    }
+
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    val cameraCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { ok ->
+        if (ok) {
+            pendingCameraUri?.let { viewModel.openDocumentUri(it) }
+        }
+    }
+    fun launchCameraCapture() {
+        val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+        val file = File(dir, "mouza_cam_${System.currentTimeMillis()}.jpg")
+        val uri = ExportStreamWriter.toSafeUri(context, file)
+        pendingCameraUri = uri
+        cameraCaptureLauncher.launch(uri)
     }
 
     val scope = rememberCoroutineScope()
@@ -399,6 +419,18 @@ fun MouzaPdfScreen(
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Clear", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(19.dp))
                     }
+                }
+
+                IconButton(
+                    onClick = { launchCameraCapture() },
+                    modifier = Modifier.size(36.dp).testTag("mouza_camera_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CameraAlt,
+                        contentDescription = "ক্যামেরা দিয়ে ছবি তুলুন",
+                        tint = EmeraldPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
 
                 Button(
@@ -841,6 +873,17 @@ fun MouzaPdfScreen(
                             Spacer(Modifier.width(8.dp))
                             Text("ফোন স্টোরেজ থেকে PDF বা ছবি বাছুন")
                         }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { launchCameraCapture() },
+                            modifier = Modifier.testTag("empty_camera_capture_button"),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+                        ) {
+                            Icon(Icons.Rounded.CameraAlt, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("ক্যামেরা দিয়ে নকশা / কাগজের ছবি তুলুন")
+                        }
                         if (state.savedProjects.isNotEmpty()) {
                             Spacer(Modifier.height(10.dp))
                             OutlinedButton(
@@ -1209,11 +1252,12 @@ fun MouzaPdfScreen(
                                     val baseColor = if (plot.isRoad) Color(0xFF607D8B) else plot.color
                                     drawPath(
                                         path,
-                                        color = baseColor.copy(alpha = if (isHighlighted) 0.25f + 0.22f * highlightPulse else if (plot.isRoad) 0.22f else 0.30f)
+                                        color = baseColor.copy(alpha = if (isHighlighted) 0.25f + 0.22f * highlightPulse else if (plot.isRoad) 0.22f else 0.26f)
                                     )
+                                    // Black boundary line for clear survey demarcation contrast
                                     drawPath(
                                         path,
-                                        color = if (isHighlighted) Color(0xFFFFD54F) else baseColor,
+                                        color = if (isHighlighted) Color(0xFFFFD54F) else Color(0xFF111827),
                                         style = Stroke(width = if (isHighlighted) 6.5f else 4.5f)
                                     )
 
@@ -1239,8 +1283,9 @@ fun MouzaPdfScreen(
                                         screenPts.map { it.y }.average().toFloat()
                                     )
 
-                                    val plotColorInt = baseColor.toArgb()
-                                    edgeTextPaint.color = plotColorInt
+                                    // Red dimension callout color (#DC2626)
+                                    val redDimColorInt = android.graphics.Color.parseColor("#DC2626")
+                                    edgeTextPaint.color = redDimColorInt
 
                                     // Draw dashed diagonals A-C and B-D if showDiagonals is enabled
                                     if (state.showDiagonals && !plot.hideMeasures && screenPts.size == 4) {
@@ -1249,7 +1294,7 @@ fun MouzaPdfScreen(
                                         drawLine(Color(0xFFD97706), screenPts[1], screenPts[3], strokeWidth = 2.4f, pathEffect = dashEffect)
                                     }
 
-                                     // Edge foot measurements + corner dots
+                                    // Edge foot-inch red dimension lines + corner dots
                                     val isEditMode = state.activeTool == MouzaSelectionTool.EDIT_CORNERS && !plot.isLocked
                                     for (i in poly.indices) {
                                         val sA = screenPts[i]
@@ -1257,7 +1302,7 @@ fun MouzaPdfScreen(
                                         val pA = poly[i]
                                         val pB = poly[(i + 1) % poly.size]
 
-                                        // Edge length label
+                                        // Edge length label + red dimension offset line
                                         val edgePx = hypot(sB.x - sA.x, sB.y - sA.y)
                                         if (!plot.hideMeasures && edgePx >= 56f) {
                                             val feet = MouzaPdfEngine.computeDistanceFeet(
@@ -1269,22 +1314,39 @@ fun MouzaPdfScreen(
                                                 state.calibrationScaleX,
                                                 state.calibrationScaleY
                                             )
-                                            val text = LandCalculators.formatCompactFeet(feet)
+                                            val text = DemarcationReportEngine.formatFeetInchesDisplay(
+                                                feet,
+                                                state.globalSettings.useBanglaDigits
+                                            )
+                                            val dx = sB.x - sA.x
+                                            val dy = sB.y - sA.y
+                                            var nx = -dy / edgePx
+                                            var ny = dx / edgePx
+                                            val mx = (sA.x + sB.x) / 2f
+                                            val my = (sA.y + sB.y) / 2f
+                                            if ((mx - centroidPt.x) * nx + (my - centroidPt.y) * ny < 0f) {
+                                                nx = -nx; ny = -ny
+                                            }
+                                            val dOff = 10f
+                                            drawLine(
+                                                color = Color(0xFFDC2626),
+                                                start = Offset(sA.x + nx * dOff, sA.y + ny * dOff),
+                                                end = Offset(sB.x + nx * dOff, sB.y + ny * dOff),
+                                                strokeWidth = 1.8f
+                                            )
                                             var ang = Math.toDegrees(
-                                                atan2((sB.y - sA.y).toDouble(), (sB.x - sA.x).toDouble())
+                                                atan2(dy.toDouble(), dx.toDouble())
                                             ).toFloat()
                                             if (ang > 90f) ang -= 180f
                                             if (ang < -90f) ang += 180f
 
-                                            val mx = (sA.x + sB.x) / 2f
-                                            val my = (sA.y + sB.y) / 2f
                                             drawIntoCanvas { canvas ->
                                                 val nc = canvas.nativeCanvas
                                                 nc.save()
-                                                nc.translate(mx, my)
+                                                nc.translate(mx + nx * (dOff + 6f), my + ny * (dOff + 6f))
                                                 nc.rotate(ang)
-                                                nc.drawText(text, 0f, -10f, edgeStrokePaint)
-                                                nc.drawText(text, 0f, -10f, edgeTextPaint)
+                                                nc.drawText(text, 0f, -4f, edgeStrokePaint)
+                                                nc.drawText(text, 0f, -4f, edgeTextPaint)
                                                 nc.restore()
                                             }
                                         }
@@ -1354,7 +1416,7 @@ fun MouzaPdfScreen(
                                         val subText = if (plot.hideMeasures) "" else String.format(Locale.US, "%.2f শতক", plotArea.decimal)
                                         drawIntoCanvas { canvas ->
                                             val nc = canvas.nativeCanvas
-                                            centerLabelPaint.color = plotColorInt
+                                            centerLabelPaint.color = 0xFF111827.toInt()
                                             nc.drawText(titleText, centroidPt.x, centroidPt.y - 6f, centerStrokePaint)
                                             nc.drawText(titleText, centroidPt.x, centroidPt.y - 6f, centerLabelPaint)
                                             if (subText.isNotEmpty()) {

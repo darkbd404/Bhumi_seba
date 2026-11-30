@@ -10,7 +10,10 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import com.example.R
 import com.example.model.CustomKhatianDocument
+import com.example.model.PaperEngineConfig
+import com.example.model.PaperPreset
 import com.example.model.SurveyorProfile
+import com.example.ui.components.VintagePaperRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -32,9 +35,10 @@ object KhatianSheetExporter {
         context: Context,
         doc: CustomKhatianDocument,
         surveyorProfile: SurveyorProfile,
-        desktopOutputDir: java.io.File? = null
+        desktopOutputDir: java.io.File? = null,
+        overridePaperConfig: PaperEngineConfig? = null
     ): PngExporter.ExportResult = withContext(Dispatchers.Default) {
-        val bmp = buildKhatianSheetBitmap(context, doc, surveyorProfile)
+        val bmp = buildKhatianSheetBitmap(context, doc, surveyorProfile, overridePaperConfig)
         val safeKh = doc.khatianNumber.ifBlank { "Custom" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         val fileName = "Khatian_${safeKh}_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.png"
         ExportStreamWriter.savePngBitmap(
@@ -49,9 +53,10 @@ object KhatianSheetExporter {
         context: Context,
         doc: CustomKhatianDocument,
         surveyorProfile: SurveyorProfile,
-        desktopOutputDir: java.io.File? = null
+        desktopOutputDir: java.io.File? = null,
+        overridePaperConfig: PaperEngineConfig? = null
     ): PngExporter.ExportResult = withContext(Dispatchers.Default) {
-        val bmp = buildKhatianSheetBitmap(context, doc, surveyorProfile)
+        val bmp = buildKhatianSheetBitmap(context, doc, surveyorProfile, overridePaperConfig)
         val safeKh = doc.khatianNumber.ifBlank { "Custom" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         val fileName = "Khatian_${safeKh}_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.pdf"
         ExportStreamWriter.savePdfBitmap(
@@ -66,9 +71,10 @@ object KhatianSheetExporter {
         context: Context,
         doc: CustomKhatianDocument,
         surveyorProfile: SurveyorProfile,
-        asPdf: Boolean
+        asPdf: Boolean,
+        overridePaperConfig: PaperEngineConfig? = null
     ): ByteArray = withContext(Dispatchers.Default) {
-        val bmp = buildKhatianSheetBitmap(context, doc, surveyorProfile)
+        val bmp = buildKhatianSheetBitmap(context, doc, surveyorProfile, overridePaperConfig)
         try {
             if (asPdf) {
                 runCatching {
@@ -98,7 +104,8 @@ object KhatianSheetExporter {
     internal fun buildKhatianSheetBitmap(
         context: Context,
         doc: CustomKhatianDocument,
-        surveyorProfile: SurveyorProfile
+        surveyorProfile: SurveyorProfile,
+        overridePaperConfig: PaperEngineConfig? = null
     ): Bitmap {
         val sheetW = 2100
         val rowCount = max(max(doc.owners.size, doc.dags.size), 5)
@@ -114,17 +121,23 @@ object KhatianSheetExporter {
 
         val bmp = Bitmap.createBitmap(sheetW, sheetH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val khatianCfg = com.example.ui.components.VintagePaperRenderer.defaultConfig.let { cfg ->
-            if (cfg.enabled && cfg.preset != com.example.model.PaperPreset.CLEAN_WHITE) {
-                cfg.copy(preset = com.example.model.PaperPreset.TORN_BLANK_PARCHMENT)
-            } else cfg
+        val baseCfg = overridePaperConfig ?: VintagePaperRenderer.defaultConfig
+        val khatianCfg = if (baseCfg.enabled && baseCfg.preset != PaperPreset.CLEAN_WHITE) {
+            if (baseCfg.preset == PaperPreset.TORN_100_STAMP) {
+                baseCfg.copy(preset = PaperPreset.TORN_KHATIAN_FORM)
+            } else {
+                baseCfg
+            }
+        } else {
+            baseCfg
         }
-        com.example.ui.components.VintagePaperRenderer.drawAgedStampPaperBackground(
+        VintagePaperRenderer.drawAgedStampPaperBackground(
             canvas = canvas,
             w = sheetW,
             h = sheetH,
             showStampCrest = false,
-            config = khatianCfg
+            config = khatianCfg,
+            context = context
         )
 
         // Subtle Diagonal Watermark
@@ -169,16 +182,18 @@ object KhatianSheetExporter {
             logoBmp.recycle()
         }
 
+        val banglaNormal = VintagePaperRenderer.resolveBanglaTypeface(context, khatianCfg.fontStyleId, bold = false)
+        val banglaBold = VintagePaperRenderer.resolveBanglaTypeface(context, khatianCfg.fontStyleId, bold = true)
         val centerTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK_DARK
             textSize = 35f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = banglaBold
             textAlign = Paint.Align.CENTER
         }
         val centerSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK_GREEN
             textSize = 22f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = banglaBold
             textAlign = Paint.Align.CENTER
         }
         val khatianBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -328,14 +343,18 @@ object KhatianSheetExporter {
             }
         }
 
+        val useMultiply = khatianCfg.useMultiplyBlend && khatianCfg.enabled && khatianCfg.preset != PaperPreset.CLEAN_WHITE
         val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK_DARK
             textSize = 18f
+            typeface = banglaNormal
+            if (useMultiply) xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY)
         }
         val cellBoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK_DARK
             textSize = 18f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = banglaBold
+            if (useMultiply) xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY)
         }
         val cellCenterBold = Paint(cellBoldPaint).apply { textAlign = Paint.Align.CENTER }
         val cellCenterPaint = Paint(cellPaint).apply { textAlign = Paint.Align.CENTER }

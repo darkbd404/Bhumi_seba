@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,27 +24,31 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import android.graphics.Bitmap
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,9 +57,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AppPreferences
@@ -64,6 +75,7 @@ import com.example.model.SavedSurveyProject
 import com.example.ui.components.BottomSwipeToastBanner
 import com.example.ui.components.VintagePaperRenderer
 import com.example.ui.components.VintageStampPaperCard
+import com.example.ui.components.resolveComposeFontFamily
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
 import com.example.ui.theme.TealSecondary
@@ -101,11 +113,63 @@ fun DeedStudioScreen(
         )
     }
     var paperCfg by remember { mutableStateOf(VintagePaperRenderer.defaultConfig) }
+    var pageSize by remember { mutableStateOf("A4") }
     var showAutoGenDialog by remember { mutableStateOf(false) }
     var autoGenKhatians by remember { mutableStateOf<List<CustomKhatianDocument>>(emptyList()) }
     var autoGenProjects by remember { mutableStateOf<List<SavedSurveyProject>>(emptyList()) }
     var toast by remember { mutableStateOf<String?>(null) }
     val previewText = remember(doc) { DocumentAndReportEngine.buildDeedText(doc) }
+
+    val customPaperLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            paperCfg = paperCfg.copy(
+                enabled = true,
+                preset = if (paperCfg.preset == PaperPreset.CLEAN_WHITE) PaperPreset.TORN_BLANK_PARCHMENT else paperCfg.preset,
+                customPaperUri = uri.toString()
+            )
+            doc = doc.copy(paperConfig = paperCfg)
+            toast = "কাস্টম পুরাতন কাগজের ছবি যুক্ত হয়েছে!"
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        repo.consumeMeasuredPlotHandoff()?.let { h ->
+            val compassLines = h.boundariesCompassText.lines()
+            fun findBoundary(prefix: String): String =
+                compassLines.firstOrNull { it.trim().startsWith(prefix) }
+                    ?.substringAfter(":")?.trim().orEmpty()
+            val extra = buildString {
+                if (h.armsBreakdownText.isNotBlank()) appendLine("বাহুসমূহ: ${h.armsBreakdownText}")
+                if (h.diagonalsBreakdownText.isNotBlank()) appendLine("কর্ণ/ত্রিভুজ: ${h.diagonalsBreakdownText}")
+                if (h.cornerAnglesText.isNotBlank()) appendLine("কোণসমূহ: ${h.cornerAnglesText}")
+                if (h.curvedBoundaryText.isNotBlank()) appendLine("আঁকাবাঁকা সীমানা: ${h.curvedBoundaryText}")
+                if (h.scaleLabel.isNotBlank()) appendLine("স্কেল: ${h.scaleLabel}")
+            }.trim()
+            doc = doc.copy(
+                district = h.district.ifBlank { doc.district },
+                upazila = h.upazila.ifBlank { doc.upazila },
+                mouza = h.mouzaName.ifBlank { doc.mouza },
+                jlNumber = h.jlNumber.ifBlank { doc.jlNumber },
+                khatianNumber = h.khatianNumber.ifBlank { doc.khatianNumber },
+                dagNumber = h.dagNumber.ifBlank { doc.dagNumber },
+                firstPartyName = h.ownerName.ifBlank { doc.firstPartyName },
+                areaDecimal = if (h.areaDecimal > 0.0) String.format(Locale.US, "%.2f", h.areaDecimal) else doc.areaDecimal,
+                boundaryNorth = findBoundary("উত্তর").ifBlank { doc.boundaryNorth },
+                boundarySouth = findBoundary("দক্ষিণ").ifBlank { doc.boundarySouth },
+                boundaryEast = findBoundary("পূর্ব").ifBlank { doc.boundaryEast },
+                boundaryWest = findBoundary("পশ্চিম").ifBlank { doc.boundaryWest },
+                customFieldsText = extra.ifBlank { doc.customFieldsText },
+                bangabdaDate = DocumentAndReportEngine.formatBangabdaDate(),
+                termsAndConditions = DocumentAndReportEngine.defaultTermsForTemplate(doc.templateType, doc.languageBn)
+            )
+            toast = "${h.sourceName} থেকে দাগ #${h.dagNumber.ifBlank { "-" }} দলিলে অটো-লোড হয়েছে!"
+        }
+    }
 
     Box(
         modifier = modifier
@@ -421,6 +485,109 @@ fun DeedStudioScreen(
                             }
                         }
 
+                        // Custom Old Paper Upload + Page Size + Fonts + Brightness + Multiply + Watermark
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    customPaperLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                modifier = Modifier.weight(1f).testTag("deed_upload_custom_paper")
+                            ) {
+                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (paperCfg.customPaperUri != null) "নিজস্ব কাগজ বদলান" else "পুরাতন কাগজ আপলোড", maxLines = 1)
+                            }
+                            if (paperCfg.customPaperUri != null) {
+                                TextButton(onClick = {
+                                    paperCfg = paperCfg.copy(customPaperUri = null)
+                                    doc = doc.copy(paperConfig = paperCfg)
+                                }) {
+                                    Text("রিসেট")
+                                }
+                            }
+                            listOf("A4", "Legal").forEach { ps ->
+                                FilterChip(
+                                    selected = pageSize == ps,
+                                    onClick = { pageSize = ps },
+                                    label = { Text(ps) }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(
+                                "noto_serif" to "Noto Serif (সরকারি)",
+                                "noto_sans" to "Noto Sans (আধুনিক)",
+                                "galada" to "হাতের লেখা (Galada)"
+                            ).forEach { (id, lbl) ->
+                                FilterChip(
+                                    selected = paperCfg.fontStyleId == id,
+                                    onClick = {
+                                        paperCfg = paperCfg.copy(fontStyleId = id)
+                                        doc = doc.copy(paperConfig = paperCfg)
+                                    },
+                                    label = { Text(lbl, maxLines = 1) }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("কাগজ উজ্জ্বলতা", style = MaterialTheme.typography.labelSmall)
+                            Slider(
+                                value = paperCfg.paperBrightness,
+                                onValueChange = {
+                                    paperCfg = paperCfg.copy(paperBrightness = it)
+                                    doc = doc.copy(paperConfig = paperCfg)
+                                },
+                                valueRange = 0.7f..1.35f,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("কালি মিশ্রণ (Multiply Blend)", style = MaterialTheme.typography.bodySmall)
+                            Switch(
+                                checked = paperCfg.useMultiplyBlend,
+                                onCheckedChange = {
+                                    paperCfg = paperCfg.copy(useMultiplyBlend = it)
+                                    doc = doc.copy(paperConfig = paperCfg)
+                                }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("ওয়াটারমার্ক (ভূমি সেবা ডিজিটাল)", style = MaterialTheme.typography.bodySmall)
+                            Switch(
+                                checked = paperCfg.enableWatermark,
+                                onCheckedChange = {
+                                    paperCfg = paperCfg.copy(enableWatermark = it)
+                                    doc = doc.copy(paperConfig = paperCfg)
+                                }
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -436,20 +603,59 @@ fun DeedStudioScreen(
                             )
                         }
 
-                        VintageStampPaperCard(
-                            headerTitle = doc.title.ifBlank { doc.templateType.titleBn },
-                            stampBadge = paperCfg.preset.badgeBn,
-                            serialNumber = "নং- ${doc.id.take(8).uppercase()}",
-                            disclaimerText = if (doc.languageBn) DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_BN else DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_EN,
-                            paperConfig = paperCfg
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = previewText,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Serif,
-                                color = androidx.compose.ui.graphics.Color(0xFF2B1C10)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Rounded.OpenWith, contentDescription = null, modifier = Modifier.size(16.dp), tint = EmeraldPrimary)
+                                Text("প্রিভিউ টেনে লেখা অবস্থান ঠিক করুন", style = MaterialTheme.typography.labelSmall, color = EmeraldPrimary)
+                            }
+                            if (paperCfg.textOffsetX != 0f || paperCfg.textOffsetY != 0f) {
+                                IconButton(
+                                    onClick = {
+                                        paperCfg = paperCfg.copy(textOffsetX = 0f, textOffsetY = 0f)
+                                        doc = doc.copy(paperConfig = paperCfg)
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Reset Position", modifier = Modifier.size(16.dp))
+                                }
+                            }
                         }
+
+                        val selectedFontFamily = resolveComposeFontFamily(paperCfg.fontStyleId)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        paperCfg = paperCfg.copy(
+                                            textOffsetX = (paperCfg.textOffsetX + dragAmount.x).coerceIn(-40f, 90f),
+                                            textOffsetY = (paperCfg.textOffsetY + dragAmount.y).coerceIn(-40f, 120f)
+                                        )
+                                        doc = doc.copy(paperConfig = paperCfg)
+                                    }
+                                }
+                        ) {
+                            VintageStampPaperCard(
+                                headerTitle = doc.title.ifBlank { doc.templateType.titleBn },
+                                stampBadge = paperCfg.preset.badgeBn,
+                                serialNumber = "নং- ${doc.id.take(8).uppercase()}",
+                                disclaimerText = if (doc.languageBn) DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_BN else DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_EN,
+                                paperConfig = paperCfg
+                            ) {
+                                Text(
+                                    text = previewText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = selectedFontFamily,
+                                    color = androidx.compose.ui.graphics.Color(0xFF2B1C10)
+                                )
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -470,13 +676,21 @@ fun DeedStudioScreen(
                                 onClick = {
                                     val snapDoc = doc.copy(paperConfig = paperCfg)
                                     val snapCfg = paperCfg
+                                    val snapSize = pageSize
                                     scope.launch(Dispatchers.IO) {
-                                        val bmp = DocumentAndReportEngine.renderDeedDraftBitmap(snapDoc, overridePaperConfig = snapCfg)
+                                        val bmp = DocumentAndReportEngine.renderDeedDraftBitmap(
+                                            snapDoc,
+                                            overridePaperConfig = snapCfg,
+                                            context = context,
+                                            pageSize = snapSize
+                                        )
                                         val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Deed_${snapDoc.templateType.name}")
                                         if (snapCfg.saveCleanCopyAlongside && snapCfg.enabled) {
                                             val cleanBmp = DocumentAndReportEngine.renderDeedDraftBitmap(
                                                 snapDoc,
-                                                overridePaperConfig = snapCfg.copy(enabled = false, preset = PaperPreset.CLEAN_WHITE)
+                                                overridePaperConfig = snapCfg.copy(enabled = false, preset = PaperPreset.CLEAN_WHITE),
+                                                context = context,
+                                                pageSize = snapSize
                                             )
                                             ExportStreamWriter.savePdfBitmap(context, cleanBmp, "Deed_${snapDoc.templateType.name}_CLEAN")
                                         }
@@ -495,13 +709,21 @@ fun DeedStudioScreen(
                                 onClick = {
                                     val snapDoc = doc.copy(paperConfig = paperCfg)
                                     val snapCfg = paperCfg
+                                    val snapSize = pageSize
                                     scope.launch(Dispatchers.IO) {
-                                        val bmp = DocumentAndReportEngine.renderDeedDraftBitmap(snapDoc, overridePaperConfig = snapCfg)
+                                        val bmp = DocumentAndReportEngine.renderDeedDraftBitmap(
+                                            snapDoc,
+                                            overridePaperConfig = snapCfg,
+                                            context = context,
+                                            pageSize = snapSize
+                                        )
                                         val res = ExportStreamWriter.savePngBitmap(context, bmp, "Deed_${snapDoc.templateType.name}")
                                         if (snapCfg.saveCleanCopyAlongside && snapCfg.enabled) {
                                             val cleanBmp = DocumentAndReportEngine.renderDeedDraftBitmap(
                                                 snapDoc,
-                                                overridePaperConfig = snapCfg.copy(enabled = false, preset = PaperPreset.CLEAN_WHITE)
+                                                overridePaperConfig = snapCfg.copy(enabled = false, preset = PaperPreset.CLEAN_WHITE),
+                                                context = context,
+                                                pageSize = snapSize
                                             )
                                             ExportStreamWriter.savePngBitmap(context, cleanBmp, "Deed_${snapDoc.templateType.name}_CLEAN")
                                         }

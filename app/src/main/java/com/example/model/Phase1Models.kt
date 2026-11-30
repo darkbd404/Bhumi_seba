@@ -60,7 +60,14 @@ data class PaperEngineConfig(
     val seed: Int = 1947,
     val readabilityGuard: Boolean = true,
     val saveCleanCopyAlongside: Boolean = false,
-    val customSealUri: String? = null
+    val customSealUri: String? = null,
+    val customPaperUri: String? = null,
+    val paperBrightness: Float = 1.0f,
+    val useMultiplyBlend: Boolean = true,
+    val fontStyleId: String = "noto_serif",
+    val enableWatermark: Boolean = false,
+    val textOffsetX: Float = 0f,
+    val textOffsetY: Float = 0f
 )
 
 @Serializable

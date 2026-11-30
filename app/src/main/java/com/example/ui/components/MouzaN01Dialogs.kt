@@ -200,19 +200,36 @@ fun MouzaCalibrationSheet(
             HorizontalDivider()
 
             // Method 3: Multi-Line Known Distance + X/Y Shrinkage
-            Text("২. বহু-রেখা পরিচিত দূরত্ব (X/Y সঙ্কোচন সংশোধন)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            var calUnitIdx by remember { mutableIntStateOf(0) }
+            val calUnits = remember {
+                listOf(
+                    "ফুট" to 1.0,
+                    "ফুট-ইঞ্চি (যেমন 67'-2\")" to -1.0,
+                    "মিটার" to 3.280839895,
+                    "হাত" to 1.5,
+                    "লিংক" to 0.66
+                )
+            }
+            Text("২. ২-পয়েন্ট পরিচিত দূরত্ব (X/Y সঙ্কোচন সংশোধন)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text(
-                text = if (hasTapeLine) "ফিতা মাপ-এ আঁকা সর্বশেষ ২ বিন্দুর আসল দূরত্ব (ফুটে) দিয়ে রেফারেন্স রেখা যুক্ত করুন:"
+                text = if (hasTapeLine) "ফিতা মাপ-এ আঁকা সর্বশেষ ২ বিন্দুর আসল দূরত্ব দিয়ে রেফারেন্স রেখা যুক্ত করুন। স্কেল বদলালে সব মাপ সাথে সাথে আপডেট হবে।"
                 else "টিপস: নকশায় 'ফিতা মাপ' দিয়ে X বা Y বরাবর একটি জানা রেখা আঁকলে এখানে যোগ করতে পারবেন।",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                calUnits.forEachIndexed { idx, (uLabel, _) ->
+                    NeuPillChip(text = uLabel, selected = calUnitIdx == idx, onClick = { calUnitIdx = idx })
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = knownFeetText,
                     onValueChange = { knownFeetText = it },
-                    label = { Text("আসল ফুট") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    label = { Text("আসল (${calUnits[calUnitIdx].first})") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (calUnitIdx == 1) KeyboardType.Text else KeyboardType.Decimal
+                    ),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -225,7 +242,12 @@ fun MouzaCalibrationSheet(
                 )
                 Button(
                     onClick = {
-                        val ft = knownFeetText.toDoubleOrNull() ?: 0.0
+                        val factor = calUnits[calUnitIdx].second
+                        val ft = if (factor < 0.0) {
+                            LandCalculators.parseFeetInchesSuta(knownFeetText) ?: 0.0
+                        } else {
+                            (LandCalculators.toEnglishDigits(knownFeetText).toDoubleOrNull() ?: 0.0) * factor
+                        }
                         if (ft > 0.0) onAddRefLineFromTape(ft, refLineLabel)
                     },
                     enabled = hasTapeLine,

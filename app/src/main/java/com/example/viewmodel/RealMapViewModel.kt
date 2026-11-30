@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppPreferences
 import com.example.engine.DemarcationExportMode
 import com.example.engine.DemarcationReportEngine
+import com.example.engine.ExportStreamWriter
 import com.example.engine.KmzDemarcationMetadata
 import com.example.engine.LandCalculators
 import com.example.engine.MouzaPdfEngine
@@ -1104,6 +1105,56 @@ class RealMapViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         isExporting = false,
                         statusMessage = "KMZ রপ্তানি ব্যর্থ: ${e.localizedMessage ?: "ত্রুটি"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportSpatialFormat(
+        pointsLatLon: List<Pair<Double, Double>>,
+        format: String
+    ) {
+        if (pointsLatLon.size < 2) {
+            _uiState.update { it.copy(statusMessage = "রপ্তানির আগে ম্যাপে অন্তত ২টি পিন দিন") }
+            return
+        }
+        val state = _uiState.value
+        val meta = KmzDemarcationMetadata(
+            mouza = state.mouzaOverlayDocName.ifBlank { "SatellitePlot" },
+            dagNumber = state.plotDagNumber,
+            ownerName = state.plotOwnerName,
+            scaleLabel = state.selectedMouzaScale.ratioLabel
+        )
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true, statusMessage = "${format.uppercase(Locale.US)} ফাইল তৈরি হচ্ছে...") }
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    val safeDag = state.plotDagNumber.replace(Regex("""[^A-Za-z0-9_-]"""), "_").ifBlank { "Plot" }
+                    val ts = System.currentTimeMillis()
+                    val (ext, mime, text) = when (format.lowercase(Locale.US)) {
+                        "geojson" -> Triple("geojson", "application/geo+json", SpatialParcelEngine.buildGeoJsonString(pointsLatLon, meta))
+                        "kml" -> Triple("kml", "application/vnd.google-earth.kml+xml", SpatialParcelEngine.buildKmlString(pointsLatLon, meta))
+                        else -> Triple("dxf", "application/dxf", SpatialParcelEngine.buildDxfString(pointsLatLon, meta))
+                    }
+                    ExportStreamWriter.saveBinaryFileToDownloadsWithResult(
+                        context = appContext,
+                        bytes = text.toByteArray(Charsets.UTF_8),
+                        fileName = "Bhumi_${safeDag}_$ts.$ext",
+                        mimeType = mime
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        statusMessage = "${format.uppercase(Locale.US)} সেভ হয়েছে: ${res.displayPath}"
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        statusMessage = "রপ্তানি ব্যর্থ: ${e.localizedMessage ?: "ত্রুটি"}"
                     )
                 }
             }

@@ -114,10 +114,10 @@ import androidx.compose.material3.Slider
 import com.example.model.CustomKhatianRoute
 import com.example.model.DeedStudioRoute
 import com.example.model.MouzaPdfRoute
-import com.example.model.PantographRoute
 import com.example.model.PaperEngineConfig
 import com.example.model.PaperPreset
-import com.example.model.UniversalArchiveExportRoute
+import com.example.model.RealMapRoute
+import com.example.model.ReportStudioRoute
 import kotlin.math.absoluteValue
 
 @Composable
@@ -202,7 +202,7 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${allModules.size}টি আলাদা জরিপ ও CAD টুলস",
+                                text = "${allModules.size}টি কাস্টম নথি, মৌজা ও ডিমার্কেশন টুলস",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -384,13 +384,13 @@ fun HomeScreen(
                         }
                         Column {
                             Text(
-                                text = "৫-ধাপের দ্রুত কাজ গাইড (Quick Start Wizard)",
+                                text = "৫-ধাপের কাস্টম ডকুমেন্ট ও ডিমার্কেশন গাইড",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "মৌজা ম্যাপ → প্যান্টোগ্রাফ → দলিল অটো-জেনারেট → খতিয়ান → রপ্তানি",
+                                text = "মৌজা নকশা → স্যাটেলাইট → কাস্টম দলিল → কাস্টম খতিয়ান → মোজা রিপোর্ট",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -517,7 +517,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "সকল আলাদা জরিপ ও সেবা টুলস (${filteredModules.size})",
+                            text = "সকল কাস্টম ও ডিমার্কেশন টুলস (${filteredModules.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
@@ -537,7 +537,7 @@ fun HomeScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("টুলস খুঁজুন (যেমন: মৌজা, প্যান্টোগ্রাফ, CAD, খতিয়ান, দলিল, ±)...") },
+                        placeholder = { Text("টুলস খুঁজুন (যেমন: মৌজা, স্যাটেলাইট, দলিল, খতিয়ান, রিপোর্ট)...") },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
@@ -690,11 +690,11 @@ private fun QuickStartWizardDialog(
 ) {
     val steps = remember {
         listOf(
-            Triple("১. মৌজা ম্যাপ ও PDF পরিমাপ", "PDF/ছবি আপলোড, স্কেল ক্যালিব্রেশন, অটো-ফিল ও PNG/PDF", MouzaPdfRoute()),
-            Triple("২. প্যান্টোগ্রাফ (CS ↔ RS/BS)", "দুটো ম্যাপ বা PDF বসিয়ে দাগ ওভারল্যাপ ও অমিল যাচাই", PantographRoute),
-            Triple("৩. দলিল অটো-জেনারেট", "খতিয়ান ও ম্যাপ থেকে ১০০৳ পুরাতন দলিল খসড়া ও রপ্তানি", DeedStudioRoute),
+            Triple("১. মৌজা নকশা, স্কেল ও ডিমার্কেশন", "PDF/ছবি/ক্যামেরা আপলোড, স্কেল ও আলাদা ডিমার্কেশন PNG/PDF", MouzaPdfRoute()),
+            Triple("২. স্যাটেলাইট ম্যাপ ও ডিমার্কেশন", "স্যাটেলাইট ম্যাপে বাহু মাপ, মৌজা ওভারলে ও ডিমার্কেশন", RealMapRoute()),
+            Triple("৩. কাস্টম দলিল অটো-জেনারেট", "মাপা দাগ ও চৌহদ্দি দিয়ে পুরাতন কাগজে দলিল PNG/PDF", DeedStudioRoute),
             Triple("৪. কাস্টম খতিয়ান (১৬ আনা)", "দাগ-মালিক-হিস্যা ফর্ম পূরণ ও প্রাচীন কাগজে PNG/PDF", CustomKhatianRoute()),
-            Triple("৫. সর্বজনীন আর্কাইভ ও রপ্তানি", "সব নথি একসাথে তুলনা, PDF/PNG/DOCX/DXF/ZIP শেয়ার", UniversalArchiveExportRoute)
+            Triple("৫. কাস্টম মোজা ও ডিমার্কেশন রিপোর্ট", "মৌজা ইনসেট, ০\"–৭\" রুলার, পুরাতন কাগজ ও A4/A3/Legal PNG/PDF", ReportStudioRoute)
         )
     }
     AlertDialog(
@@ -756,6 +756,15 @@ private fun GlobalSurveySettingsDialog(
     ) { uri ->
         if (uri != null) {
             paperEngine = paperEngine.copy(customSealUri = uri.toString())
+        }
+    }
+
+    val customPaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            paperEngine = paperEngine.copy(customPaperUri = uri.toString(), enabled = true)
+            defaultOldPaper = true
         }
     }
 
@@ -896,6 +905,76 @@ private fun GlobalSurveySettingsDialog(
                         TextButton(
                             onClick = { paperEngine = paperEngine.copy(customSealUri = null) }
                         ) { Text("ব্যক্তিগত সিল মুছুন") }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                customPaperPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.weight(1f).testTag("settings_pick_paper_btn")
+                        ) {
+                            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (paperEngine.customPaperUri != null) "পুরাতন কাগজ পরিবর্তন" else "নিজস্ব পুরাতন কাগজ আপলোড", maxLines = 1)
+                        }
+                        if (!paperEngine.customPaperUri.isNullOrBlank()) {
+                            TextButton(onClick = { paperEngine = paperEngine.copy(customPaperUri = null) }) {
+                                Text("রিসেট")
+                            }
+                        }
+                    }
+
+                    Text("কাগজের উজ্জ্বলতা (Brightness): ${(paperEngine.paperBrightness * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    Slider(
+                        value = paperEngine.paperBrightness,
+                        onValueChange = { paperEngine = paperEngine.copy(paperBrightness = it) },
+                        valueRange = 0.7f..1.3f
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("কালি মিশ্রণ (Multiply Blend — আসল কাগজের মতো)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = paperEngine.useMultiplyBlend,
+                            onCheckedChange = { paperEngine = paperEngine.copy(useMultiplyBlend = it) }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("হালকা জলছাপ (ভূমি সেবা ডিজিটাল)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = paperEngine.enableWatermark,
+                            onCheckedChange = { paperEngine = paperEngine.copy(enableWatermark = it) }
+                        )
+                    }
+
+                    Text("বাংলা ফন্ট শৈলী:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("noto_serif" to "Noto Serif", "noto_sans" to "Noto Sans", "handwriting" to "হাতের লেখা").forEach { (id, label) ->
+                            FilterChip(
+                                selected = paperEngine.fontStyleId == id,
+                                onClick = { paperEngine = paperEngine.copy(fontStyleId = id) },
+                                label = { Text(label, maxLines = 1) }
+                            )
+                        }
                     }
                 }
 

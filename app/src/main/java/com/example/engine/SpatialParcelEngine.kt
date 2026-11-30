@@ -448,6 +448,99 @@ object SpatialParcelEngine {
         return out
     }
 
+    fun buildGeoJsonString(
+        pointsLatLon: List<Pair<Double, Double>>,
+        metadata: KmzDemarcationMetadata
+    ): String {
+        fun esc(s: String): String = s
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", " ")
+        val sqM = geodesicAreaSqMeters(pointsLatLon)
+        val area = LandCalculators.fromSqFeet(sqM * LandCalculators.SQ_FT_PER_SQ_METER)
+        val closed = if (pointsLatLon.size >= 3) pointsLatLon + pointsLatLon.first() else pointsLatLon
+        val coordsList = closed.joinToString(",") { (lat, lon) ->
+            String.format(Locale.US, "[%.7f,%.7f]", lon, lat)
+        }
+        val geomType = if (pointsLatLon.size >= 3) "Polygon" else "LineString"
+        val coordsJson = if (pointsLatLon.size >= 3) "[[$coordsList]]" else "[$coordsList]"
+        return """
+            {
+              "type": "FeatureCollection",
+              "features": [
+                {
+                  "type": "Feature",
+                  "properties": {
+                    "name": "দাগ ${esc(metadata.dagNumber.ifBlank { "Plot" })}",
+                    "dag": "${esc(metadata.dagNumber)}",
+                    "mouza": "${esc(metadata.mouza)}",
+                    "jlNumber": "${esc(metadata.jlNumber)}",
+                    "owner": "${esc(metadata.ownerName)}",
+                    "scale": "${esc(metadata.scaleLabel)}",
+                    "areaDecimal": ${String.format(Locale.US, "%.3f", area.decimal)},
+                    "areaSqFt": ${String.format(Locale.US, "%.2f", area.sqFeet)}
+                  },
+                  "geometry": {
+                    "type": "$geomType",
+                    "coordinates": $coordsJson
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+    }
+
+    fun buildKmlString(
+        pointsLatLon: List<Pair<Double, Double>>,
+        metadata: KmzDemarcationMetadata
+    ): String {
+        val sqM = geodesicAreaSqMeters(pointsLatLon)
+        val area = LandCalculators.fromSqFeet(sqM * LandCalculators.SQ_FT_PER_SQ_METER)
+        val closed = if (pointsLatLon.size >= 3) pointsLatLon + pointsLatLon.first() else pointsLatLon
+        val coordText = closed.joinToString(" ") { (la, lo) ->
+            String.format(Locale.US, "%.7f,%.7f,0", lo, la)
+        }
+        return buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?>""").append('\n')
+            append("""<kml xmlns="http://www.opengis.net/kml/2.2">""").append('\n')
+            append("  <Document>\n")
+            append("    <name>মৌজা দাগ ${metadata.dagNumber.ifBlank { "জরিপ" }}</name>\n")
+            append("    <Placemark>\n")
+            append("      <name>দাগ ${metadata.dagNumber.ifBlank { "-" }} (${String.format(Locale.US, "%.2f", area.decimal)} শতক)</name>\n")
+            append("      <description>মৌজা: ${metadata.mouza.ifBlank { "-" }}, মালিক: ${metadata.ownerName.ifBlank { "-" }}, স্কেল: ${metadata.scaleLabel}</description>\n")
+            if (pointsLatLon.size >= 3) {
+                append("      <Polygon><outerBoundaryIs><LinearRing><coordinates>$coordText</coordinates></LinearRing></outerBoundaryIs></Polygon>\n")
+            } else {
+                append("      <LineString><coordinates>$coordText</coordinates></LineString>\n")
+            }
+            append("    </Placemark>\n")
+            append("  </Document>\n</kml>\n")
+        }
+    }
+
+    fun buildDxfString(
+        pointsLatLon: List<Pair<Double, Double>>,
+        metadata: KmzDemarcationMetadata
+    ): String {
+        val projected = pointsLatLon.map { (lat, lon) ->
+            val conv = convertCoordinates(lat, lon)
+            conv.btmEasting to conv.btmNorthing
+        }
+        return buildString {
+            append("0\nSECTION\n2\nHEADER\n9\n\$INSUNITS\n70\n6\n0\nENDSEC\n")
+            append("0\nSECTION\n2\nENTITIES\n")
+            if (projected.isNotEmpty()) {
+                append("0\nLWPOLYLINE\n8\nBHUMI_PLOT_${metadata.dagNumber.ifBlank { "1" }}\n")
+                append("90\n${projected.size}\n")
+                append("70\n${if (projected.size >= 3) 1 else 0}\n")
+                projected.forEach { (e, n) ->
+                    append(String.format(Locale.US, "10\n%.4f\n20\n%.4f\n", e, n))
+                }
+            }
+            append("0\nENDSEC\n0\nEOF\n")
+        }
+    }
+
     fun convertCoordinates(lat: Double, lon: Double): CoordinateConversions {
         val dmsLat = formatDms(lat, isLat = true)
         val dmsLon = formatDms(lon, isLat = false)

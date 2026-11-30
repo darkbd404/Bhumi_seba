@@ -11,6 +11,8 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import com.example.model.MouzaScale
 import com.example.model.SurveyorProfile
+import java.math.BigDecimal
+import java.math.MathContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -102,7 +104,13 @@ data class PlotGeometryAnalysis(
     val dagNumber: String,
     val khatianNumber: String,
     val ownerName: String,
-    val sourceName: String
+    val sourceName: String,
+    val shoelaceAreaSqFt: Double = areaSqFt,
+    val triangulatedAreaSqFt: Double = areaSqFt,
+    val areaDiscrepancySqFt: Double = 0.0,
+    val closureErrorFt: Double = 0.0,
+    val areaSqMeters: Double = areaSqFt / LandCalculators.SQ_FT_PER_SQ_METER,
+    val areaHatSq: Double = areaSqFt / LandCalculators.SQ_FT_PER_SQ_HAT
 ) {
     val areaDecimal: Double get() = areaSqFt / LandCalculators.SQ_FT_PER_DECIMAL
     val areaKatha: Double get() = areaSqFt / LandCalculators.SQ_FT_PER_KATHA_BD
@@ -112,6 +120,20 @@ data class PlotGeometryAnalysis(
 }
 
 object DemarcationReportEngine {
+
+    private val MC = MathContext.DECIMAL128
+    private const val FT_PER_METER = 3.280839895
+
+    fun formatFeetInchesDisplay(feet: Double, useBanglaDigits: Boolean = true): String {
+        val totalInches = (feet.coerceAtLeast(0.0) * 12.0).roundToInt()
+        val ft = totalInches / 12
+        val inches = totalInches % 12
+        val raw = "$ft'-$inches\""
+        return if (useBanglaDigits) LandCalculators.toBanglaDigits(raw) else raw
+    }
+
+    private fun fmtNum(v: Double, prec: Int = 2, bangla: Boolean = true): String =
+        LandCalculators.formatNumber(v, prec, bangla)
 
     private fun vertexName(index: Int): String {
         return if (index < 26) {
@@ -162,7 +184,7 @@ object DemarcationReportEngine {
     }
 
     /**
-     * Analyzes Lat/Lon polygon from Real Satellite Map.
+     * Analyzes Lat/Lon polygon from Real Satellite Map using WGS84 -> UTM Zone 46N metric projection.
      */
     fun analyzeLatLonPolygon(
         pointsLatLon: List<Pair<Double, Double>>,
@@ -177,15 +199,16 @@ object DemarcationReportEngine {
             return emptyAnalysis(dagNumber, khatianNumber, ownerName, sourceName)
         }
 
-        val centerLat = pointsLatLon.map { it.first }.average()
-        val centerLon = pointsLatLon.map { it.second }.average()
-        val cosLat = cos(Math.toRadians(centerLat))
-        val ftPerDegLat = 111132.954 * 3.280839895
-        val ftPerDegLon = 111412.84 * cosLat * 3.280839895
+        val utmPts = pointsLatLon.map { (lat, lon) ->
+            GisCoordinateEngine.latLonToUtm(lat, lon, forcedZone = 46)
+        }
+        val originE = utmPts.map { it.easting }.average()
+        val originN = utmPts.map { it.northing }.average()
 
         val verts = pointsLatLon.mapIndexed { idx, (lat, lon) ->
-            val xFt = (lon - centerLon) * ftPerDegLon
-            val yFt = (lat - centerLat) * ftPerDegLat
+            val u = utmPts[idx]
+            val xFt = (u.easting - originE) * FT_PER_METER
+            val yFt = (u.northing - originN) * FT_PER_METER
             VertexPoint(
                 label = vertexName(idx),
                 xFt = xFt,
@@ -237,14 +260,49 @@ object DemarcationReportEngine {
             )
         }
 
-        // Compute Shoelace area in Sq.Ft
-        var crossSum = 0.0
+        // Compute High-Precision BigDecimal Shoelace area in Sq.Ft
+        var crossSumBd = BigDecimal.ZERO
         for (i in 0 until n) {
             val a = vertices[i]
             val b = vertices[(i + 1) % n]
-            crossSum += (a.xFt * b.yFt - b.xFt * a.yFt)
+            val ax = BigDecimal.valueOf(a.xFt)
+            val ay = BigDecimal.valueOf(a.yFt)
+            val bx = BigDecimal.valueOf(b.xFt)
+            val by = BigDecimal.valueOf(b.yFt)
+            val term = ax.multiply(by, MC).subtract(bx.multiply(ay, MC), MC)
+            crossSumBd = crossSumBd.add(term, MC)
         }
-        val areaSqFt = abs(crossSum) * 0.5
+        val shoelaceAreaSqFt = crossSumBd.abs(MC).multiply(BigDecimal("0.5"), MC).toDouble()
+
+        // Cross-check via Signed Fan Triangulation from Vertex 0 (also exact for simple polygons)
+        val anchor = vertices[0]
+        val x0 = BigDecimal.valueOf(anchor.xFt)
+        val y0 = BigDecimal.valueOf(anchor.yFt)
+        var triSignedBd = BigDecimal.ZERO
+        for (i in 1 until n - 1) {
+            val p1 = vertices[i]
+            val p2 = vertices[i + 1]
+            val ux = BigDecimal.valueOf(p1.xFt).subtract(x0, MC)
+            val uy = BigDecimal.valueOf(p1.yFt).subtract(y0, MC)
+            val vx = BigDecimal.valueOf(p2.xFt).subtract(x0, MC)
+            val vy = BigDecimal.valueOf(p2.yFt).subtract(y0, MC)
+            val cross = ux.multiply(vy, MC).subtract(uy.multiply(vx, MC), MC)
+            triSignedBd = triSignedBd.add(cross.multiply(BigDecimal("0.5"), MC), MC)
+        }
+        val triangulatedAreaSqFt = triSignedBd.abs(MC).toDouble()
+        val areaDiscrepancySqFt = abs(shoelaceAreaSqFt - triangulatedAreaSqFt)
+        val areaSqFt = shoelaceAreaSqFt
+
+        // Vector closure check along closed polygon leg deltas
+        var sumDx = BigDecimal.ZERO
+        var sumDy = BigDecimal.ZERO
+        for (i in 0 until n) {
+            val a = vertices[i]
+            val b = vertices[(i + 1) % n]
+            sumDx = sumDx.add(BigDecimal.valueOf(b.xFt).subtract(BigDecimal.valueOf(a.xFt), MC), MC)
+            sumDy = sumDy.add(BigDecimal.valueOf(b.yFt).subtract(BigDecimal.valueOf(a.yFt), MC), MC)
+        }
+        val closureErrorFt = hypot(sumDx.toDouble(), sumDy.toDouble())
 
         // Diagonals
         val diagonals = mutableListOf<DiagonalMeasurement>()
@@ -322,7 +380,13 @@ object DemarcationReportEngine {
             dagNumber = dagNumber,
             khatianNumber = khatianNumber,
             ownerName = ownerName,
-            sourceName = sourceName
+            sourceName = sourceName,
+            shoelaceAreaSqFt = shoelaceAreaSqFt,
+            triangulatedAreaSqFt = triangulatedAreaSqFt,
+            areaDiscrepancySqFt = areaDiscrepancySqFt,
+            closureErrorFt = closureErrorFt,
+            areaSqMeters = areaSqFt / LandCalculators.SQ_FT_PER_SQ_METER,
+            areaHatSq = areaSqFt / LandCalculators.SQ_FT_PER_SQ_HAT
         )
     }
 
@@ -347,7 +411,8 @@ object DemarcationReportEngine {
 
     /**
      * Renders a clean, crisp, high-contrast Customer Demarcation Vector Panel
-     * with vertices A, B, C, D..., arm lengths, diagonals, angles, north arrow, and scale bar.
+     * with black plot boundary lines, red ft-in dimension callouts, diagonals,
+     * 0"-7" ruler ticks, legend strip, north arrow, and scale bar.
      */
     fun drawCleanDemarcationVectorPanel(
         canvas: Canvas,
@@ -355,7 +420,9 @@ object DemarcationReportEngine {
         analysis: PlotGeometryAnalysis,
         scaleLabel: String,
         title: String = "গ্রাহক ডিমার্কেশন নকশা (Customer Demarcation Naksha)",
-        showDiagonals: Boolean = true
+        showDiagonals: Boolean = true,
+        useBanglaDigits: Boolean = true,
+        enableWatermark: Boolean = false
     ) {
         val bgPaint = Paint().apply { color = Color.parseColor("#FDFBF7") }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -465,7 +532,7 @@ object DemarcationReportEngine {
             }
         }
 
-        // Draw Polygon fill and outline
+        // Draw Polygon fill and crisp BLACK outline
         val polyPath = Path()
         screenPts.forEachIndexed { idx, (sx, sy) ->
             if (idx == 0) polyPath.moveTo(sx, sy) else polyPath.lineTo(sx, sy)
@@ -473,20 +540,26 @@ object DemarcationReportEngine {
         polyPath.close()
 
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(45, 15, 107, 84)
+            color = Color.argb(34, 15, 107, 84)
             style = Paint.Style.FILL
         }
         val edgeStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0F6B54")
-            strokeWidth = 4.5f
+            color = Color.parseColor("#111827") // Black plot boundary line
+            strokeWidth = 4.8f
             style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
         }
         canvas.drawPath(polyPath, fillPaint)
         canvas.drawPath(polyPath, edgeStroke)
 
-        // Draw Edge length labels
+        // Draw RED dimension lines & ft-in callouts (e.g., ৬৭'-২")
+        val redDimLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#DC2626")
+            strokeWidth = 2.0f
+            style = Paint.Style.STROKE
+        }
         val edgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#064E3B")
+            color = Color.parseColor("#DC2626")
             textSize = 17f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
@@ -497,29 +570,54 @@ object DemarcationReportEngine {
             strokeWidth = 4.5f
         }
 
+        val rawCx = screenPts.map { it.first }.average().toFloat()
+        val rawCy = screenPts.map { it.second }.average().toFloat()
+
         for (i in screenPts.indices) {
             val j = (i + 1) % screenPts.size
             val sA = screenPts[i]
             val sB = screenPts[j]
+            val dx = sB.first - sA.first
+            val dy = sB.second - sA.second
+            val segLen = hypot(dx, dy).coerceAtLeast(1f)
+            // Normal pointing outward from centroid
+            var nx = -dy / segLen
+            var ny = dx / segLen
             val mx = (sA.first + sB.first) / 2f
             val my = (sA.second + sB.second) / 2f
+            if ((mx - rawCx) * nx + (my - rawCy) * ny < 0f) {
+                nx = -nx; ny = -ny
+            }
+            val dimOffset = 14f
+            val dAx = sA.first + nx * dimOffset
+            val dAy = sA.second + ny * dimOffset
+            val dBx = sB.first + nx * dimOffset
+            val dBy = sB.second + ny * dimOffset
+            if (segLen > 32f) {
+                canvas.drawLine(dAx, dAy, dBx, dBy, redDimLinePaint)
+                canvas.drawLine(sA.first, sA.second, dAx, dAy, redDimLinePaint)
+                canvas.drawLine(sB.first, sB.second, dBx, dBy, redDimLinePaint)
+            }
+
             val edge = analysis.edges.getOrNull(i)
-            val lbl = if (edge != null) "${edge.formattedFt}'" else ""
-            var ang = Math.toDegrees(atan2((sB.second - sA.second).toDouble(), (sB.first - sA.first).toDouble())).toFloat()
+            val lbl = if (edge != null) formatFeetInchesDisplay(edge.lengthFt, useBanglaDigits) else ""
+            var ang = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
             if (ang > 90f) ang -= 180f
             if (ang < -90f) ang += 180f
 
+            val lx = mx + nx * (dimOffset + 10f)
+            val ly = my + ny * (dimOffset + 10f)
             canvas.save()
-            canvas.translate(mx, my)
+            canvas.translate(lx, ly)
             canvas.rotate(ang)
-            canvas.drawText(lbl, 0f, -12f, edgeStrokePaint)
-            canvas.drawText(lbl, 0f, -12f, edgeTextPaint)
+            canvas.drawText(lbl, 0f, 4f, edgeStrokePaint)
+            canvas.drawText(lbl, 0f, 4f, edgeTextPaint)
             canvas.restore()
         }
 
         // Draw Corner Vertices: Circle + Vertex Label (A, B, C...)
         val vertexCirclePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#D97706")
+            color = Color.parseColor("#111827")
             style = Paint.Style.FILL
         }
         val vertexStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -537,30 +635,29 @@ object DemarcationReportEngine {
             color = Color.WHITE
         }
 
-        val polyCentroidX = screenPts.map { it.first }.average().toFloat()
-        val polyCentroidY = screenPts.map { it.second }.average().toFloat()
+        val polyCentroidX = rawCx
+        val polyCentroidY = rawCy
 
         screenPts.forEachIndexed { idx, (sx, sy) ->
-            canvas.drawCircle(sx, sy, 8.5f, vertexCirclePaint)
-            canvas.drawCircle(sx, sy, 8.5f, vertexStrokePaint)
+            canvas.drawCircle(sx, sy, 8.0f, vertexCirclePaint)
+            canvas.drawCircle(sx, sy, 8.0f, vertexStrokePaint)
 
-            // Offset label outward away from centroid
             val dx = sx - polyCentroidX
             val dy = sy - polyCentroidY
             val dist = hypot(dx, dy).coerceAtLeast(1f)
-            val lx = sx + (dx / dist) * 26f
-            val ly = sy + (dy / dist) * 26f
+            val lx = sx + (dx / dist) * 28f
+            val ly = sy + (dy / dist) * 28f
 
             val lbl = verts[idx].label
             canvas.drawCircle(lx, ly - 5f, 13f, vertexLabelBgPaint)
             canvas.drawCircle(lx, ly - 5f, 13f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#0F6B54"); style = Paint.Style.STROKE; strokeWidth = 1.5f
+                color = Color.parseColor("#111827"); style = Paint.Style.STROKE; strokeWidth = 1.5f
             })
             canvas.drawText(lbl, lx, ly + 1f, vertexLabelPaint)
         }
 
         // Center Area Badge
-        val areaText = String.format(Locale.US, "%.2f শতক (%.2f কাঠা)", analysis.areaDecimal, analysis.areaKatha)
+        val areaText = "${fmtNum(analysis.areaDecimal, 2, useBanglaDigits)} শতক (${fmtNum(analysis.areaKatha, 2, useBanglaDigits)} কাঠা)"
         val areaBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 21f
@@ -580,11 +677,12 @@ object DemarcationReportEngine {
         canvas.drawRoundRect(pillRect, 14f, 14f, pillBgPaint)
         canvas.drawText(areaText, polyCentroidX, polyCentroidY + 5f, areaBadgePaint)
 
-        // North Arrow
+        // North Arrow & 0"-7" Ruler ticks along top/left border
         drawNorthArrow(canvas, panelRect.right - 48f, panelRect.top + 48f)
+        drawPanelRulerTicks(canvas, panelRect, useBanglaDigits)
 
-        // Scale bar
-        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F6B54"); strokeWidth = 3f }
+        // Legend strip + Scale bar
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#111827"); strokeWidth = 3f }
         val barText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#334155"); textSize = 13f }
         val barLenPx = 80f
         val barFeet = (barLenPx / scale).roundToInt()
@@ -594,7 +692,108 @@ object DemarcationReportEngine {
         canvas.drawLine(bx, by - 6f, bx, by + 6f, barPaint)
         canvas.drawLine(bx + barLenPx, by - 6f, bx + barLenPx, by + 6f, barPaint)
         canvas.drawText("০", bx - 4f, by - 8f, barText)
-        canvas.drawText("$barFeet ফুট", bx + barLenPx - 16f, by - 8f, barText)
+        canvas.drawText("${fmtNum(barFeet.toDouble(), 0, useBanglaDigits)} ফুট", bx + barLenPx - 16f, by - 8f, barText)
+
+        val legendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#475569")
+            textSize = 13f
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText(
+            "সীমানা = কালো  •  দৈর্ঘ্য = লাল  •  কর্ণ = কমলা",
+            panelRect.right - 20f,
+            panelRect.bottom - 16f,
+            legendPaint
+        )
+
+        if (enableWatermark) {
+            val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(24, 15, 107, 84)
+                textSize = 42f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.save()
+            canvas.rotate(-25f, panelRect.centerX(), panelRect.centerY())
+            canvas.drawText("ভূমি সেবা ডিজিটাল", panelRect.centerX(), panelRect.centerY() + 60f, wmPaint)
+            canvas.restore()
+        }
+    }
+
+    private fun drawPanelRulerTicks(canvas: Canvas, rect: RectF, useBanglaDigits: Boolean) {
+        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            strokeWidth = 1.4f
+        }
+        val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#475569")
+            textSize = 11f
+            textAlign = Paint.Align.CENTER
+        }
+        val usableW = (rect.width() - 80f).coerceAtLeast(100f)
+        val startX = rect.left + 40f
+        val yTop = rect.bottom - 34f
+        for (inch in 0..7) {
+            val x = startX + (inch / 7f) * usableW
+            canvas.drawLine(x, yTop, x, yTop + 6f, tickPaint)
+            val lbl = if (useBanglaDigits) LandCalculators.toBanglaDigits("$inch\"") else "$inch\""
+            canvas.drawText(lbl, x, yTop - 3f, numPaint)
+        }
+    }
+
+    fun buildCroppedPlotInsetBitmap(
+        sourceBitmap: Bitmap,
+        polygonNorm: List<Pair<Float, Float>>,
+        dagLabel: String = "",
+        sizePx: Int = 520
+    ): Bitmap {
+        val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+        val w = sourceBitmap.width.toFloat().coerceAtLeast(1f)
+        val h = sourceBitmap.height.toFloat().coerceAtLeast(1f)
+        val minX = (polygonNorm.minOfOrNull { it.first } ?: 0.2f).coerceIn(0f, 1f)
+        val maxX = (polygonNorm.maxOfOrNull { it.first } ?: 0.8f).coerceIn(0f, 1f)
+        val minY = (polygonNorm.minOfOrNull { it.second } ?: 0.2f).coerceIn(0f, 1f)
+        val maxY = (polygonNorm.maxOfOrNull { it.second } ?: 0.8f).coerceIn(0f, 1f)
+        val padX = ((maxX - minX) * 0.45f).coerceAtLeast(0.08f)
+        val padY = ((maxY - minY) * 0.45f).coerceAtLeast(0.08f)
+        val srcRect = android.graphics.Rect(
+            ((minX - padX).coerceAtLeast(0f) * w).toInt(),
+            ((minY - padY).coerceAtLeast(0f) * h).toInt(),
+            ((maxX + padX).coerceAtMost(1f) * w).toInt().coerceAtLeast(1),
+            ((maxY + padY).coerceAtMost(1f) * h).toInt().coerceAtLeast(1)
+        )
+        val dstRect = RectF(10f, 10f, sizePx - 10f, sizePx - 10f)
+        canvas.drawBitmap(sourceBitmap, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG))
+
+        if (polygonNorm.size >= 3) {
+            val path = Path()
+            val sw = (srcRect.width()).toFloat().coerceAtLeast(1f)
+            val sh = (srcRect.height()).toFloat().coerceAtLeast(1f)
+            polygonNorm.forEachIndexed { idx, (nx, ny) ->
+                val px = dstRect.left + ((nx * w - srcRect.left) / sw) * dstRect.width()
+                val py = dstRect.top + ((ny * h - srcRect.top) / sh) * dstRect.height()
+                if (idx == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            path.close()
+            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(45, 220, 38, 38); style = Paint.Style.FILL
+            })
+            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#111827"); style = Paint.Style.STROKE; strokeWidth = 4f
+            })
+        }
+        if (dagLabel.isNotBlank()) {
+            val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0F6B54")
+            }
+            canvas.drawRoundRect(RectF(16f, 16f, 170f, 50f), 8f, 8f, tagPaint)
+            canvas.drawText("দাগ: $dagLabel", 26f, 40f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; textSize = 18f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            })
+        }
+        return out
     }
 
     private fun drawNorthArrow(canvas: Canvas, cx: Float, cy: Float) {
@@ -1022,10 +1221,16 @@ object DemarcationReportEngine {
             areaBigPaint
         )
         canvas.drawText(
-            String.format(Locale.US, "বর্গফুট: %.1f Sq.Ft   |   পরিসীমা: %.1f ফুট", analysis.areaSqFt, analysis.perimeterFt),
+            String.format(Locale.US, "বর্গফুট: %.2f Sq.Ft  |  বর্গমি: %.2f m²  |  বর্গহাত: %.1f", analysis.areaSqFt, analysis.areaSqMeters, analysis.areaHatSq),
             col3Left + 16f,
-            y + 74f,
+            y + 66f,
             tdPaint
+        )
+        canvas.drawText(
+            String.format(Locale.US, "বিঘা: %.3f | একর: %.4f | ক্রস-চেক ত্রুটি: %.4f ft² (ক্লোজার %.4f')", analysis.areaBigha, analysis.areaAcre, analysis.areaDiscrepancySqFt, analysis.closureErrorFt),
+            col3Left + 16f,
+            y + 92f,
+            Paint(tdPaint).apply { textSize = 13f }
         )
 
         y += 120f

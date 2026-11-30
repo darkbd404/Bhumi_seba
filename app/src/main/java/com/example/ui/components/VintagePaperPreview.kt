@@ -32,30 +32,51 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.model.PaperEngineConfig
 import com.example.model.PaperPreset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -104,6 +125,74 @@ object VintagePaperRenderer {
         }
     }
 
+    fun resolveBanglaTypeface(
+        context: Context? = appContextRef?.get(),
+        fontStyleId: String = defaultConfig.fontStyleId,
+        bold: Boolean = false
+    ): Typeface {
+        val ctx = context ?: appContextRef?.get()
+        val fontRes = when (fontStyleId) {
+            "noto_sans" -> R.font.noto_sans_bengali
+            "galada" -> R.font.galada
+            else -> R.font.noto_serif_bengali
+        }
+        val base = if (ctx != null) {
+            runCatching { ResourcesCompat.getFont(ctx, fontRes) }.getOrNull()
+        } else null
+        val fallback = if (fontStyleId == "noto_sans") Typeface.SANS_SERIF else Typeface.SERIF
+        return Typeface.create(base ?: fallback, if (bold) Typeface.BOLD else Typeface.NORMAL)
+    }
+
+    fun createInkPaint(
+        context: Context? = appContextRef?.get(),
+        config: PaperEngineConfig = defaultConfig,
+        heading: Boolean = false,
+        textSize: Float = 24f,
+        bold: Boolean = false
+    ): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = inkColorFor(config, heading)
+        this.textSize = textSize
+        typeface = resolveBanglaTypeface(context, config.fontStyleId, bold)
+        isFakeBoldText = bold
+        if (config.useMultiplyBlend && config.enabled && config.preset != PaperPreset.CLEAN_WHITE) {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+        }
+    }
+
+    fun drawRulerBorder(canvas: AndroidCanvas, w: Int, h: Int, inset: Float = 22f) {
+        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF475569.toInt()
+            strokeWidth = 1.6f
+        }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF334155.toInt()
+            textSize = 15f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val spanW = (w - inset * 2f).coerceAtLeast(100f)
+        val spanH = (h - inset * 2f).coerceAtLeast(100f)
+        val pxPerInch = spanW / 7.5f
+        for (i in 0..7) {
+            val x = inset + i * pxPerInch
+            if (x <= w - inset) {
+                canvas.drawLine(x, inset - 10f, x, inset + 6f, tickPaint)
+                canvas.drawText("${i}\"", x, inset - 12f, labelPaint)
+                if (i < 7) {
+                    val halfX = x + pxPerInch * 0.5f
+                    if (halfX <= w - inset) {
+                        canvas.drawLine(halfX, inset - 5f, halfX, inset + 3f, tickPaint)
+                    }
+                }
+            }
+            val y = inset + i * (spanH / 7.5f)
+            if (y <= h - inset) {
+                canvas.drawLine(inset - 10f, y, inset + 6f, y, tickPaint)
+                canvas.drawText("${i}\"", inset - 14f, y + 5f, labelPaint)
+            }
+        }
+    }
+
     private fun loadBundledPaperBitmap(context: Context?, resId: Int): Bitmap? {
         if (context == null) return null
         synchronized(drawableCache) {
@@ -117,19 +206,22 @@ object VintagePaperRenderer {
         }
     }
 
-    private fun decodeCustomSealBitmap(context: Context?, uriStr: String?): Bitmap? {
+    internal fun decodeCustomBitmap(context: Context?, uriStr: String?, maxSample: Int = 2): Bitmap? {
         if (context == null || uriStr.isNullOrBlank()) return null
         return runCatching {
             val uri = Uri.parse(uriStr)
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 val opts = BitmapFactory.Options().apply {
                     inPreferredConfig = Bitmap.Config.ARGB_8888
-                    inSampleSize = 2
+                    inSampleSize = maxSample
                 }
                 BitmapFactory.decodeStream(stream, null, opts)
             }
         }.getOrNull()
     }
+
+    private fun decodeCustomSealBitmap(context: Context?, uriStr: String?): Bitmap? =
+        decodeCustomBitmap(context, uriStr, maxSample = 2)
 
     fun drawAgedStampPaperBackground(
         canvas: AndroidCanvas,
@@ -196,24 +288,30 @@ object VintagePaperRenderer {
         }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-        // 2. Composite bundled authentic torn paper artwork (leaving interior readability crisp)
+        // 2. Composite user-uploaded old paper or bundled authentic torn paper artwork
+        val customPaperBmp = decodeCustomBitmap(context, config.customPaperUri, maxSample = 2)
         val baseResId = when (config.preset) {
             PaperPreset.TORN_KHATIAN_FORM -> R.drawable.bg_old_torn_khatian_paper
             else -> R.drawable.bg_old_torn_paper
         }
-        val paperBmp = loadBundledPaperBitmap(context, baseResId)
+        val paperBmp = customPaperBmp ?: loadBundledPaperBitmap(context, baseResId)
+        val shouldRecyclePaper = customPaperBmp != null
         if (paperBmp != null) {
-            val alpha = if (config.readabilityGuard) {
+            val alpha = if (customPaperBmp != null) {
+                (210 + (config.tearIntensity * 40)).toInt().coerceIn(190, 252)
+            } else if (config.readabilityGuard) {
                 (155 + (config.tearIntensity * 65)).toInt().coerceIn(140, 225)
             } else {
                 (190 + (config.tearIntensity * 60)).toInt().coerceIn(170, 250)
             }
+            val brightness = config.paperBrightness.coerceIn(0.6f, 1.4f)
+            val darkScale = if (config.preset == PaperPreset.BURNT_DARK_ARCHIVE || config.preset == PaperPreset.CS_SA_LEDGER) 0.90f else 1.0f
             val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 this.alpha = alpha
-                if (config.preset == PaperPreset.BURNT_DARK_ARCHIVE || config.preset == PaperPreset.CS_SA_LEDGER) {
-                    val darken = ColorMatrix().apply { setScale(0.92f, 0.87f, 0.78f, 1f) }
-                    colorFilter = ColorMatrixColorFilter(darken)
+                val cm = ColorMatrix().apply {
+                    setScale(brightness * darkScale, brightness * darkScale * 0.98f, brightness * darkScale * 0.93f, 1f)
                 }
+                colorFilter = ColorMatrixColorFilter(cm)
             }
             val inset = (w * 0.008f) * config.tearIntensity
             canvas.drawBitmap(
@@ -222,6 +320,7 @@ object VintagePaperRenderer {
                 RectF(inset, inset, w - inset, h - inset),
                 bmpPaint
             )
+            if (shouldRecyclePaper) paperBmp.recycle()
         }
 
         // 3. Deterministic procedural paper fibers, foxing/tea stains, fold creases & pinholes
@@ -379,6 +478,20 @@ object VintagePaperRenderer {
             sealBmp.recycle()
         }
 
+        if (config.enableWatermark) {
+            val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.argb(20, 107, 76, 37)
+                textSize = (w * 0.048f).coerceIn(48f, 96f)
+                typeface = resolveBanglaTypeface(context, config.fontStyleId, bold = true)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.save()
+            canvas.translate(w / 2f, h / 2f)
+            canvas.rotate(-26f)
+            canvas.drawText("ভূমি সেবা ডিজিটাল", 0f, 0f, wmPaint)
+            canvas.restore()
+        }
+
         if (showLegalDisclaimer) {
             drawBottomLegalFooter(canvas, w, h, config)
         }
@@ -518,6 +631,15 @@ object VintagePaperRenderer {
     }
 }
 
+@Composable
+fun resolveComposeFontFamily(fontStyleId: String): FontFamily = remember(fontStyleId) {
+    when (fontStyleId) {
+        "noto_sans" -> FontFamily(Font(R.font.noto_sans_bengali))
+        "galada" -> FontFamily(Font(R.font.galada))
+        else -> FontFamily(Font(R.font.noto_serif_bengali))
+    }
+}
+
 /**
  * Compose wrapper rendering Deeds, Khatians, Agreements, Schedules, and Custom Legal Papers
  * inside an authentic torn/aged Bangladeshi stamp-paper / old parchment frame.
@@ -532,7 +654,21 @@ fun VintageStampPaperCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val context = LocalContext.current
     val isOldPaper = paperConfig.enabled && paperConfig.preset != PaperPreset.CLEAN_WHITE
+    val selectedFont = resolveComposeFontFamily(paperConfig.fontStyleId)
+
+    var customImageBmp by remember(paperConfig.customPaperUri) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(paperConfig.customPaperUri) {
+        customImageBmp = if (paperConfig.customPaperUri.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                VintagePaperRenderer.decodeCustomBitmap(context, paperConfig.customPaperUri, maxSample = 2)?.asImageBitmap()
+            }
+        }
+    }
+
     val parchmentBrush = if (isOldPaper) {
         Brush.verticalGradient(
             colors = listOf(
@@ -547,6 +683,14 @@ fun VintageStampPaperCard(
 
     val borderBrown = if (isOldPaper) Color(0xFF6B4C25) else Color(0xFF0F6B54)
     val borderInner = if (isOldPaper) Color(0xFF174E3D) else Color(0xFF0F6B54).copy(alpha = 0.45f)
+    val brightness = paperConfig.paperBrightness.coerceIn(0.6f, 1.4f)
+    val brightnessFilter = remember(brightness) {
+        ColorFilter.colorMatrix(
+            androidx.compose.ui.graphics.ColorMatrix().apply {
+                setToScale(brightness, brightness, brightness, 1f)
+            }
+        )
+    }
 
     Box(
         modifier = modifier
@@ -563,14 +707,28 @@ fun VintageStampPaperCard(
                 PaperPreset.TORN_KHATIAN_FORM -> R.drawable.bg_old_torn_khatian_paper
                 else -> R.drawable.bg_old_torn_paper
             }
-            Image(
-                painter = painterResource(id = paperDrawableRes),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .matchParentSize()
-                    .alpha(if (paperConfig.readabilityGuard) 0.24f else 0.42f)
-            )
+            val customImg = customImageBmp
+            if (customImg != null) {
+                Image(
+                    bitmap = customImg,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = brightnessFilter,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .alpha(if (paperConfig.readabilityGuard) 0.45f else 0.7f)
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = paperDrawableRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = brightnessFilter,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .alpha(if (paperConfig.readabilityGuard) 0.24f else 0.42f)
+                )
+            }
 
             // Procedural aged paper spots and traditional mid-fold crease overlay
             Canvas(modifier = Modifier.matchParentSize()) {
@@ -599,6 +757,19 @@ fun VintageStampPaperCard(
             }
         }
 
+        if (paperConfig.enableWatermark) {
+            Text(
+                text = "ভূমি সেবা ডিজিটাল",
+                fontFamily = selectedFont,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0x146B4C25),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .rotate(-24f)
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -620,7 +791,7 @@ fun VintageStampPaperCard(
                     Text(
                         text = headerTitle,
                         style = MaterialTheme.typography.titleSmall,
-                        fontFamily = FontFamily.Serif,
+                        fontFamily = selectedFont,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF174E3D),
                         textAlign = TextAlign.Center
@@ -633,6 +804,7 @@ fun VintageStampPaperCard(
                         Text(
                             text = stampBadge,
                             style = MaterialTheme.typography.labelSmall,
+                            fontFamily = selectedFont,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF9C251C)
                         )
@@ -648,17 +820,27 @@ fun VintageStampPaperCard(
 
             HorizontalDivider(color = borderBrown.copy(alpha = 0.35f))
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                content = content
-            )
+            CompositionLocalProvider(LocalTextStyle provides TextStyle(fontFamily = selectedFont)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset {
+                            IntOffset(
+                                paperConfig.textOffsetX.roundToInt(),
+                                paperConfig.textOffsetY.roundToInt()
+                            )
+                        },
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    content = content
+                )
+            }
 
             Spacer(Modifier.height(4.dp))
             HorizontalDivider(color = Color(0xFF9C251C).copy(alpha = 0.35f))
             Text(
                 text = disclaimerText,
                 style = MaterialTheme.typography.labelSmall,
+                fontFamily = selectedFont,
                 color = Color(0xFF8C1D18),
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,

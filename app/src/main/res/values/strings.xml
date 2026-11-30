@@ -5,7 +5,7 @@
     <string name="nav_mouza">Mouza PDF</string>
     <string name="nav_map">Real Map</string>
     <string name="nav_services">Services</string>
-    <string name="nav_tools">Tools</string>
+    <string name="nav_tools">Custom</string>
     <string name="exit_dialog_title">অ্যাপ থেকে বের হতে চান?</string>
     <string name="exit_dialog_message">আপনার মৌজা বা ম্যাপ পরিমাপ সেভ করা না থাকলে হারিয়ে যেতে পারে। আপনি কি নিশ্চিতভাবে বের হতে চান?</string>
     <string name="exit_confirm">হ্যাঁ, বের হোন</string>

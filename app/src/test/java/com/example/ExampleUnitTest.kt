@@ -175,4 +175,68 @@ class ExampleUnitTest {
         val bangabda = com.example.engine.DocumentAndReportEngine.formatBangabdaDate()
         assertTrue("Expected বঙ্গাব্দ in formatted date: $bangabda", bangabda.contains("বঙ্গাব্দ"))
     }
+
+    @Test
+    fun demarcationEngine_bigDecimalShoelaceMatchesTriangulation_andUtm46NWorks() {
+        val pentagonNorm = listOf(
+            0.20f to 0.20f,
+            0.60f to 0.20f,
+            0.70f to 0.45f,
+            0.40f to 0.65f,
+            0.15f to 0.45f
+        )
+        val analysis = com.example.engine.DemarcationReportEngine.analyzeNormalizedPolygon(
+            polygonNorm = pentagonNorm,
+            pageFtW = 500.0,
+            pageFtH = 500.0,
+            feetPerInch = 330.0,
+            dagNumber = "1042",
+            khatianNumber = "412",
+            ownerName = "আব্দুস সালাম"
+        )
+        assertEquals(5, analysis.vertices.size)
+        assertEquals(5, analysis.edges.size)
+        assertEquals(5, analysis.diagonals.size)
+        assertTrue("Shoelace and Triangulation discrepancy should be < 1e-4", analysis.areaDiscrepancySqFt < 1e-4)
+        assertEquals(analysis.shoelaceAreaSqFt, analysis.triangulatedAreaSqFt, 1e-4)
+        assertTrue(analysis.areaSqMeters > 0.0 && analysis.areaHatSq > 0.0)
+
+        // UTM Zone 46N Lat/Lon polygon around Gazipur/Pubail
+        val latLonPoly = listOf(
+            23.93010 to 90.47110,
+            23.93010 to 90.47140,
+            23.92980 to 90.47140,
+            23.92980 to 90.47110
+        )
+        val utmAnalysis = com.example.engine.DemarcationReportEngine.analyzeLatLonPolygon(
+            pointsLatLon = latLonPoly,
+            dagNumber = "205",
+            sourceName = "Satellite Map"
+        )
+        assertEquals(4, utmAnalysis.vertices.size)
+        assertTrue("Expected realistic decimal area > 20", utmAnalysis.areaDecimal in 20.0..30.0)
+        assertTrue(utmAnalysis.areaDiscrepancySqFt < 1e-4)
+    }
+
+    @Test
+    fun mouzaScalePresets_andSpatialExporters_produceValidOutputs() {
+        assertEquals(16.0, com.example.model.MouzaScale.SCALE_1_16FT.feetPerInch, 0.001)
+        assertEquals(20.0, com.example.model.MouzaScale.SCALE_1_20FT.feetPerInch, 0.001)
+        assertEquals(32.0, com.example.model.MouzaScale.SCALE_1_32FT.feetPerInch, 0.001)
+
+        val pts = listOf(
+            23.8100 to 90.4120,
+            23.8100 to 90.4125,
+            23.8104 to 90.4125,
+            23.8104 to 90.4120
+        )
+        val meta = com.example.engine.KmzDemarcationMetadata(dagNumber = "1042")
+        val geoJson = com.example.engine.SpatialParcelEngine.buildGeoJsonString(pts, meta)
+        val kml = com.example.engine.SpatialParcelEngine.buildKmlString(pts, meta)
+        val dxf = com.example.engine.SpatialParcelEngine.buildDxfString(pts, meta)
+
+        assertTrue(geoJson.contains("\"FeatureCollection\"") && geoJson.contains("1042"))
+        assertTrue(kml.contains("<kml") && kml.contains("<Polygon>"))
+        assertTrue(dxf.contains("LWPOLYLINE") && dxf.contains("EOF"))
+    }
 }

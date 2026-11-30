@@ -17,6 +17,9 @@ import com.example.model.KhatianCustomField
 import com.example.model.KhatianDagEntry
 import com.example.model.KhatianOneClickAnalysis
 import com.example.model.KhatianOwnerEntry
+import com.example.model.MeasuredPlotHandoff
+import com.example.model.PaperEngineConfig
+import com.example.ui.components.VintagePaperRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +34,7 @@ data class CustomKhatianUiState(
     val document: CustomKhatianDocument = CustomKhatianDocument(
         id = "khatian_draft_${System.currentTimeMillis()}"
     ),
+    val paperConfig: PaperEngineConfig = VintagePaperRenderer.defaultConfig,
     val savedKhatians: List<CustomKhatianDocument> = emptyList(),
     val referenceBitmap: Bitmap? = null,
     val referencePageCount: Int = 0,
@@ -94,6 +98,46 @@ class CustomKhatianViewModel(application: Application) : AndroidViewModel(applic
                 )
             )
         }
+    }
+
+    fun updatePaperConfig(transform: (PaperEngineConfig) -> PaperEngineConfig) {
+        _uiState.update { st ->
+            st.copy(paperConfig = transform(st.paperConfig))
+        }
+    }
+
+    fun applyMeasuredPlotHandoff(h: MeasuredPlotHandoff) {
+        updateHeaderFields(
+            district = h.district.takeIf { it.isNotBlank() },
+            upazila = h.upazila.takeIf { it.isNotBlank() },
+            mouzaName = h.mouzaName.takeIf { it.isNotBlank() },
+            jlNumber = h.jlNumber.takeIf { it.isNotBlank() },
+            khatianNumber = h.khatianNumber.takeIf { it.isNotBlank() },
+            possessionNote = h.boundariesCompassText.takeIf { it.isNotBlank() }?.replace("\n", " | "),
+            notes = listOfNotNull(
+                h.armsBreakdownText.takeIf { it.isNotBlank() }?.let { "বাহু: $it" },
+                h.diagonalsBreakdownText.takeIf { it.isNotBlank() }?.let { "কর্ণ: $it" },
+                h.scaleLabel.takeIf { it.isNotBlank() }?.let { "স্কেল: $it" }
+            ).joinToString(" • ").takeIf { it.isNotBlank() }
+        )
+        if (h.ownerName.isNotBlank()) {
+            addOrUpdateOwner(null, h.ownerName, "", h.mouzaName, "১.০০০ (১৬ আনা)", 1.0)
+        }
+        if (h.dagNumber.isNotBlank() || h.areaDecimal > 0.0) {
+            addOrUpdateDag(
+                editId = null,
+                dagNumber = h.dagNumber.ifBlank { "পরিমাপিত" },
+                landClass = "নাল",
+                totalDecimal = h.areaDecimal.coerceAtLeast(0.0),
+                thisKhatianShare = 1.0,
+                explicitThisKhatianDecimal = h.areaDecimal.coerceAtLeast(0.0),
+                remarks = "${h.sourceName} পরিমাপ"
+            )
+        }
+        if (h.cornerAnglesText.isNotBlank()) {
+            addCustomField("কোণসমূহ", h.cornerAnglesText)
+        }
+        _uiState.update { it.copy(statusMessage = "${h.sourceName} থেকে দাগ #${h.dagNumber.ifBlank { "-" }} খতিয়ানে যুক্ত হয়েছে!") }
     }
 
     fun addOrUpdateOwner(
@@ -477,11 +521,12 @@ class CustomKhatianViewModel(application: Application) : AndroidViewModel(applic
             }
             try {
                 val profile = prefs.surveyorProfileFlow.first()
+                val paperCfg = _uiState.value.paperConfig
                 prefs.saveCustomKhatian(doc)
                 val res = if (asPdf) {
-                    KhatianSheetExporter.exportCustomKhatianPdf(appContext, doc, profile)
+                    KhatianSheetExporter.exportCustomKhatianPdf(appContext, doc, profile, overridePaperConfig = paperCfg)
                 } else {
-                    KhatianSheetExporter.exportCustomKhatianPng(appContext, doc, profile)
+                    KhatianSheetExporter.exportCustomKhatianPng(appContext, doc, profile, overridePaperConfig = paperCfg)
                 }
                 _uiState.update {
                     it.copy(

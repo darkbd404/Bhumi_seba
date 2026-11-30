@@ -1639,9 +1639,9 @@ class ExampleRobolectricTest {
 
         // 4. HomeModuleCatalog & AppPreferences check
         val modules = com.example.ui.screens.HomeModuleCatalog.allModules
-        assertEquals(52, modules.size)
-        assertEquals(52, modules.map { it.id }.distinct().size)
-        assertEquals(52, modules.map { it.testTag }.distinct().size)
+        assertEquals(14, modules.size)
+        assertEquals(14, modules.map { it.id }.distinct().size)
+        assertEquals(14, modules.map { it.testTag }.distinct().size)
         assertTrue(modules.none { it.titleBn.contains("PC সার্ভার চালু") && it.route !is com.example.model.AboutRoute })
 
         val context = ApplicationProvider.getApplicationContext<Context>()

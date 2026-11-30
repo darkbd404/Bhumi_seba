@@ -270,7 +270,7 @@ private fun BhumiSurveyApp(
             TopLevelDest(MouzaPdfRoute(), R.string.nav_mouza, Icons.Filled.PictureAsPdf, Icons.Outlined.PictureAsPdf, "nav_mouza"),
             TopLevelDest(RealMapRoute(), R.string.nav_map, Icons.Filled.Map, Icons.Outlined.Map, "nav_map"),
             TopLevelDest(ServicesRoute, R.string.nav_services, Icons.Filled.Language, Icons.Outlined.Language, "nav_services"),
-            TopLevelDest(ToolsRoute(), R.string.nav_tools, Icons.Filled.Build, Icons.Outlined.Build, "nav_tools")
+            TopLevelDest(WorkstationHubRoute, R.string.nav_tools, Icons.Filled.Build, Icons.Outlined.Build, "nav_tools")
         )
     }
 
@@ -314,7 +314,7 @@ private fun BhumiSurveyApp(
                                 is MouzaPdfRoute -> currentDest?.hasRoute<MouzaPdfRoute>() == true
                                 is RealMapRoute -> currentDest?.hasRoute<RealMapRoute>() == true
                                 is ServicesRoute -> currentDest?.hasRoute<ServicesRoute>() == true
-                                is ToolsRoute -> currentDest?.hasRoute<ToolsRoute>() == true
+                                is WorkstationHubRoute -> currentDest?.hasRoute<WorkstationHubRoute>() == true
                                 else -> false
                             }
                             NavigationBarItem(
@@ -354,7 +354,7 @@ private fun BhumiSurveyApp(
                                 is MouzaPdfRoute -> currentDest?.hasRoute<MouzaPdfRoute>() == true
                                 is RealMapRoute -> currentDest?.hasRoute<RealMapRoute>() == true
                                 is ServicesRoute -> currentDest?.hasRoute<ServicesRoute>() == true
-                                is ToolsRoute -> currentDest?.hasRoute<ToolsRoute>() == true
+                                is WorkstationHubRoute -> currentDest?.hasRoute<WorkstationHubRoute>() == true
                                 else -> false
                             }
                             NavigationRailItem(
@@ -415,7 +415,7 @@ private fun BhumiSurveyApp(
                             onToggleTheme = onToggleTheme,
                             onNavigateRoute = { route ->
                                 when (route) {
-                                    is MouzaPdfRoute, is RealMapRoute, is ServicesRoute -> navigateTopLevel(route)
+                                    is MouzaPdfRoute, is RealMapRoute, is ServicesRoute, is WorkstationHubRoute -> navigateTopLevel(route)
                                     else -> navController.navigate(route)
                                 }
                             },
@@ -450,7 +450,10 @@ private fun BhumiSurveyApp(
                         val args = entry.toRoute<MouzaPdfRoute>()
                         MouzaPdfScreen(
                             savedProjectId = args.savedProjectId,
-                            onNavigateBack = { navController.popBackStack() }
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenDeedStudio = { navController.navigate(DeedStudioRoute) },
+                            onOpenCustomKhatian = { navController.navigate(CustomKhatianRoute()) },
+                            onOpenReportStudio = { navController.navigate(ReportStudioRoute) }
                         )
                     }
 
@@ -458,7 +461,10 @@ private fun BhumiSurveyApp(
                         val args = entry.toRoute<RealMapRoute>()
                         RealMapScreen(
                             savedProjectId = args.savedProjectId,
-                            onNavigateBack = { navController.popBackStack() }
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenDeedStudio = { navController.navigate(DeedStudioRoute) },
+                            onOpenCustomKhatian = { navController.navigate(CustomKhatianRoute()) },
+                            onOpenReportStudio = { navController.navigate(ReportStudioRoute) }
                         )
                     }
 
@@ -478,9 +484,11 @@ private fun BhumiSurveyApp(
                         ToolsScreen(
                             initialTabKey = args.initialTab,
                             onNavigateBack = { navController.popBackStack() },
-                            onOpenCogoEngine = { mode -> navController.navigate(CogoEngineRoute(initialMode = mode)) },
-                            onOpenCadEngine = { mode -> navController.navigate(CadEngineRoute(initialMode = mode)) },
-                            onOpenDimensionSystem = { cat -> navController.navigate(DimensionSystemRoute(category = cat)) },
+                            onOpenDeedStudio = { navController.navigate(DeedStudioRoute) },
+                            onOpenCustomKhatian = { navController.navigate(CustomKhatianRoute()) },
+                            onOpenReportStudio = { navController.navigate(ReportStudioRoute) },
+                            onOpenAutoSchedule = { navController.navigate(AutomatedScheduleRoute) },
+                            onOpenCustomBuilder = { navController.navigate(CustomBuilderRoute) },
                             onOpenWorkstationHub = { navController.navigate(WorkstationHubRoute) }
                         )
                     }
