@@ -1654,24 +1654,68 @@ object PngExporter {
         asPdf: Boolean = false,
         surveyorProfile: SurveyorProfile = SurveyorProfile()
     ): ExportResult = withContext(Dispatchers.Default) {
-        val targetPlot = plots.firstOrNull() ?: error("কোনো প্লট সিলেক্ট করা হয়নি।")
-        val effectivePoly = targetPlot.effectivePolygon() ?: emptyList()
         val pageFtW = (pageWidthPts / 72.0) * scale.feetPerInch * calibrationMultiplier
         val pageFtH = (pageHeightPts / 72.0) * scale.feetPerInch * calibrationMultiplier
 
+        val allVerts = mutableListOf<VertexPoint>()
+        val allEdges = mutableListOf<EdgeMeasurement>()
+        val allDiagonals = mutableListOf<DiagonalMeasurement>()
+        var totalAreaSqFt = 0.0
+        var totalPerimeterFt = 0.0
+
+        plots.forEachIndexed { _, plot ->
+            val poly = plot.effectivePolygon() ?: emptyList()
+            if (poly.size >= 3) {
+                val subAnalysis = DemarcationReportEngine.analyzeNormalizedPolygon(
+                    polygonNorm = poly,
+                    pageFtW = pageFtW,
+                    pageFtH = pageFtH,
+                    feetPerInch = scale.feetPerInch,
+                    dagNumber = plot.dagNumber.ifBlank { "দাগ #${plot.plotIndex}" },
+                    khatianNumber = plot.khatianNumber,
+                    ownerName = plot.ownerName,
+                    sourceName = if (isPdf) "Mouza PDF" else "Mouza Image"
+                )
+                totalAreaSqFt += subAnalysis.areaSqFt
+                totalPerimeterFt += subAnalysis.perimeterFt
+                subAnalysis.vertices.forEach { v ->
+                    allVerts.add(v.copy(label = "${plot.plotIndex}_${v.label}"))
+                }
+                allEdges.addAll(subAnalysis.edges)
+                allDiagonals.addAll(subAnalysis.diagonals)
+            }
+        }
+
         val combinedDagStr = plots.joinToString(", ") { p -> p.dagNumber.ifBlank { "দাগ #${p.plotIndex}" } }
         val combinedOwnerStr = plots.mapNotNull { it.ownerName.takeIf { s -> s.isNotBlank() } }.distinct().joinToString(", ")
+        val targetPlot = plots.firstOrNull() ?: error("কোনো প্লট সিলেক্ট করা হয়নি।")
 
-        val analysis = DemarcationReportEngine.analyzeNormalizedPolygon(
-            polygonNorm = effectivePoly,
-            pageFtW = pageFtW,
-            pageFtH = pageFtH,
-            feetPerInch = scale.feetPerInch,
-            dagNumber = combinedDagStr,
-            khatianNumber = targetPlot.khatianNumber.ifBlank { khatianTitle },
-            ownerName = combinedOwnerStr,
-            sourceName = if (isPdf) "Mouza PDF" else "Mouza Image"
-        )
+        val analysis = if (allVerts.isNotEmpty()) {
+            PlotGeometryAnalysis(
+                vertices = allVerts,
+                edges = allEdges,
+                diagonals = allDiagonals,
+                cornerAngles = emptyList(),
+                curveStats = CurvedBoundaryStats(0.0, 0.0, 0.0, 0, emptyList(), false),
+                areaSqFt = totalAreaSqFt.coerceAtLeast(1.0),
+                perimeterFt = totalPerimeterFt.coerceAtLeast(1.0),
+                dagNumber = combinedDagStr,
+                khatianNumber = targetPlot.khatianNumber.ifBlank { khatianTitle },
+                ownerName = combinedOwnerStr,
+                sourceName = if (isPdf) "Mouza PDF" else "Mouza Image"
+            )
+        } else {
+            DemarcationReportEngine.analyzeNormalizedPolygon(
+                polygonNorm = targetPlot.effectivePolygon() ?: emptyList(),
+                pageFtW = pageFtW,
+                pageFtH = pageFtH,
+                feetPerInch = scale.feetPerInch,
+                dagNumber = combinedDagStr,
+                khatianNumber = targetPlot.khatianNumber.ifBlank { khatianTitle },
+                ownerName = combinedOwnerStr,
+                sourceName = if (isPdf) "Mouza PDF" else "Mouza Image"
+            )
+        }
 
         val outBitmap = when (mode) {
             DemarcationExportMode.DUAL_SIDE_BY_SIDE -> {
