@@ -59,6 +59,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
@@ -117,6 +118,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -2084,10 +2086,15 @@ fun MouzaPdfScreen(
     if (showReportSheet) {
         val totalSqFt = viewModel.totalSelectedSqFeet()
         val totalArea = LandCalculators.fromSqFeet(totalSqFt)
-        ModalBottomSheet(onDismissRequest = { showReportSheet = false }) {
+        val reportSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showReportSheet = false },
+            sheetState = reportSheetState
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -2122,13 +2129,11 @@ fun MouzaPdfScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp),
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(state.selectedPlots, key = { it.id }) { plot ->
+                        state.selectedPlots.forEach { plot ->
                             val pArea = LandCalculators.fromSqFeet(viewModel.plotAreaSqFeet(plot))
                             Column(
                                 modifier = Modifier
@@ -2325,61 +2330,6 @@ fun MouzaPdfScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                    }
-
-                    // 1-Tap Auto-Generate Handoff to Aged Paper Docs
-                    Text(
-                        text = "📜 পুরাতন নথিপত্রে অটো-জেনারেট (১-ট্যাপে তথ্য হস্তান্তর):",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                repo.setMeasuredPlotHandoff(handoff)
-                                showReportSheet = false
-                                onOpenDeedStudio()
-                            },
-                            modifier = Modifier.weight(1f).testTag("mouza_handoff_deed_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Rounded.HistoryEdu, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("দলিল অটো", maxLines = 1)
-                        }
-                        Button(
-                            onClick = {
-                                repo.setMeasuredPlotHandoff(handoff)
-                                showReportSheet = false
-                                onOpenCustomKhatian()
-                            },
-                            modifier = Modifier.weight(1f).testTag("mouza_handoff_khatian_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("খতিয়ান অটো", maxLines = 1)
-                        }
-                        Button(
-                            onClick = {
-                                repo.setMeasuredPlotHandoff(handoff)
-                                showReportSheet = false
-                                onOpenReportStudio()
-                            },
-                            modifier = Modifier.weight(1f).testTag("mouza_handoff_report_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Rounded.Summarize, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("রিপোর্ট অটো", maxLines = 1)
                         }
                     }
                 }
@@ -2595,6 +2545,63 @@ fun MouzaPdfScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text("রিপোর্ট PDF")
                             }
+                        }
+                    }
+                }
+
+                if (handoff != null) {
+                    // 1-Tap Auto-Generate Handoff to Aged Paper Docs
+                    Text(
+                        text = "📜 পুরাতন নথিপত্রে অটো-জেনারেট (১-ট্যাপে তথ্য হস্তান্তর):",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                repo.setMeasuredPlotHandoff(handoff)
+                                showReportSheet = false
+                                onOpenDeedStudio()
+                            },
+                            modifier = Modifier.weight(1f).testTag("mouza_handoff_deed_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.HistoryEdu, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("দলিল অটো", maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                repo.setMeasuredPlotHandoff(handoff)
+                                showReportSheet = false
+                                onOpenCustomKhatian()
+                            },
+                            modifier = Modifier.weight(1f).testTag("mouza_handoff_khatian_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("খতিয়ান অটো", maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                repo.setMeasuredPlotHandoff(handoff)
+                                showReportSheet = false
+                                onOpenReportStudio()
+                            },
+                            modifier = Modifier.weight(1f).testTag("mouza_handoff_report_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Summarize, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("রিপোর্ট অটো", maxLines = 1)
                         }
                     }
                 }

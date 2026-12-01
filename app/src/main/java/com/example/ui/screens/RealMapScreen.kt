@@ -107,6 +107,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1484,7 +1485,8 @@ fun RealMapScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = {
@@ -1510,9 +1512,9 @@ fun RealMapScreen(
                             }
                         },
                         enabled = state.pointCount > 0,
-                        modifier = Modifier.testTag("map_delete_pin_button"),
+                        modifier = Modifier.weight(1f).testTag("map_delete_pin_button"),
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                     ) {
                         Icon(
                             if (state.isPlotLocked) Icons.Rounded.Lock else Icons.Rounded.Remove,
@@ -1542,38 +1544,46 @@ fun RealMapScreen(
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Clear", modifier = Modifier.size(18.dp))
                     }
-                    val triggerMapExport: (Boolean) -> Unit = { asPdf ->
-                        val wv = webViewRef
-                        if (wv != null) {
-                            scope.launch {
-                                wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.fitSelectedBounds();", null)
-                                delay(420)
-                                wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.getExportPayload();") { rawPayload ->
-                                    val parsed = parseExportPayload(rawPayload)
-                                    captureWebViewBitmap(context, wv) { fallbackBmp ->
-                                        viewModel.exportSelectedMapPlotPng(
-                                            pointsLatLon = parsed.points,
-                                            mode = parsed.mode,
-                                            fallbackBitmap = fallbackBmp,
-                                            cropRectNormalized = parsed.cropRect,
-                                            asPdf = asPdf
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
                     OutlinedButton(
                         onClick = { showSaveProjectDialog = true },
                         enabled = state.pointCount > 0 && !state.isExporting,
                         modifier = Modifier.testTag("map_save_data_button"),
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                     ) {
                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(3.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text("ডাটা", maxLines = 1)
                     }
+                }
+
+                val triggerMapExport: (Boolean) -> Unit = { asPdf ->
+                    val wv = webViewRef
+                    if (wv != null) {
+                        scope.launch {
+                            wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.fitSelectedBounds();", null)
+                            delay(420)
+                            wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.getExportPayload();") { rawPayload ->
+                                val parsed = parseExportPayload(rawPayload)
+                                captureWebViewBitmap(context, wv) { fallbackBmp ->
+                                    viewModel.exportSelectedMapPlotPng(
+                                        pointsLatLon = parsed.points,
+                                        mode = parsed.mode,
+                                        fallbackBitmap = fallbackBmp,
+                                        cropRectNormalized = parsed.cropRect,
+                                        asPdf = asPdf
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Button(
                         onClick = {
                             val wv = webViewRef
@@ -1588,30 +1598,30 @@ fun RealMapScreen(
                         },
                         enabled = state.pointCount >= 3 && !state.isExporting,
                         modifier = Modifier
-                            .weight(1.1f)
+                            .weight(1.75f)
                             .testTag("map_demarcation_sheet_button"),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0)),
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp)
                     ) {
                         Icon(Icons.Rounded.Straighten, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text("ডিমার্কেশন", maxLines = 1)
+                        Spacer(Modifier.width(4.dp))
+                        Text("ডিমার্কেশন (৩ ভাবে সেভ)", maxLines = 1)
                     }
                     Button(
                         onClick = { triggerMapExport(false) },
                         enabled = state.pointCount > 0 && !state.isExporting,
                         modifier = Modifier
-                            .weight(0.9f)
+                            .weight(0.75f)
                             .testTag("map_export_png_button"),
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 11.dp)
                     ) {
                         if (state.isExporting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = Color.White)
                         } else {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                         }
                         Spacer(Modifier.width(3.dp))
                         Text("PNG", maxLines = 1)
@@ -1620,13 +1630,13 @@ fun RealMapScreen(
                         onClick = { triggerMapExport(true) },
                         enabled = state.pointCount > 0 && !state.isExporting,
                         modifier = Modifier
-                            .weight(0.9f)
+                            .weight(0.75f)
                             .testTag("map_export_pdf_button"),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 11.dp)
                     ) {
-                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(3.dp))
                         Text("PDF", maxLines = 1)
                     }
@@ -1640,7 +1650,7 @@ fun RealMapScreen(
             onDismiss = { localToastMessage = null },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 112.dp)
+                .padding(bottom = 148.dp)
         )
     }
 
@@ -1926,7 +1936,11 @@ fun RealMapScreen(
             } else null
         }
 
-        ModalBottomSheet(onDismissRequest = { showDemarcationSheet = false }) {
+        val demarcationSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showDemarcationSheet = false },
+            sheetState = demarcationSheetState
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1941,7 +1955,7 @@ fun RealMapScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "স্যাটেলাইট ডিমার্কেশন ও রিপোর্ট সেন্টার",
+                            text = "স্যাটেলাইট ডিমার্কেশন ও ৩-ভাবে ডাউনলোড",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -2014,6 +2028,79 @@ fun RealMapScreen(
                         }
                     }
 
+                    val triggerDemarcationExport: (DemarcationExportMode, Boolean) -> Unit = { mode, asPdf ->
+                        val wv = webViewRef
+                        if (wv != null) {
+                            scope.launch {
+                                wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.fitSelectedBounds();", null)
+                                delay(380)
+                                wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.getExportPayload();") { raw ->
+                                    val parsed = parseExportPayload(raw)
+                                    captureWebViewBitmap(context, wv) { bmp ->
+                                        viewModel.exportDemarcationSheet(
+                                            pointsLatLon = parsed.points,
+                                            mode = mode,
+                                            asPdf = asPdf,
+                                            fallbackBitmap = bmp,
+                                            fallbackCropRect = parsed.cropRect
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        showDemarcationSheet = false
+                    }
+
+                    Text(
+                        text = "📥 ৩ ভাবে ডিমার্কেশন ও ম্যাপ সেভ (PNG / PDF):",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    DemarcationExportMode.entries.forEach { mode ->
+                        androidx.compose.material3.Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(mode.labelBn, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(mode.subtitleBn, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = { triggerDemarcationExport(mode, false) },
+                                        enabled = !state.isExporting,
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("PNG সেভ")
+                                    }
+                                    Button(
+                                        onClick = { triggerDemarcationExport(mode, true) },
+                                        enabled = !state.isExporting,
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("PDF সেভ")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // 1-Tap Auto-Generate Handoffs
                     androidx.compose.material3.Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -2080,72 +2167,6 @@ fun RealMapScreen(
                                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(3.dp))
                                     Text("রিপোর্ট অটো", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-
-                    val triggerDemarcationExport: (DemarcationExportMode, Boolean) -> Unit = { mode, asPdf ->
-                        val wv = webViewRef
-                        if (wv != null) {
-                            scope.launch {
-                                wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.fitSelectedBounds();", null)
-                                delay(380)
-                                wv.evaluateJavascript("window.bhumiMap && window.bhumiMap.getExportPayload();") { raw ->
-                                    val parsed = parseExportPayload(raw)
-                                    captureWebViewBitmap(context, wv) { bmp ->
-                                        viewModel.exportDemarcationSheet(
-                                            pointsLatLon = parsed.points,
-                                            mode = mode,
-                                            asPdf = asPdf,
-                                            fallbackBitmap = bmp,
-                                            fallbackCropRect = parsed.cropRect
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        showDemarcationSheet = false
-                    }
-
-                    DemarcationExportMode.entries.forEach { mode ->
-                        androidx.compose.material3.Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(mode.labelBn, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(mode.subtitleBn, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = { triggerDemarcationExport(mode, false) },
-                                        enabled = !state.isExporting,
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("PNG")
-                                    }
-                                    Button(
-                                        onClick = { triggerDemarcationExport(mode, true) },
-                                        enabled = !state.isExporting,
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("PDF")
-                                    }
                                 }
                             }
                         }
