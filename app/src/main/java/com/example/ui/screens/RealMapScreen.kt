@@ -1352,6 +1352,25 @@ fun RealMapScreen(
                             modifier = Modifier.weight(1f).height(24.dp)
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("অবস্থান সরান:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        OutlinedButton(onClick = { webViewRef?.evaluateJavascript("window.bhumiMap && window.bhumiMap.syncMoveRelativeToOverlay(0.0, 0.00015);", null) }, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(4.dp)) {
+                            Text("⬆️ উত্তর", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(onClick = { webViewRef?.evaluateJavascript("window.bhumiMap && window.bhumiMap.syncMoveRelativeToOverlay(0.0, -0.00015);", null) }, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(4.dp)) {
+                            Text("⬇️ দক্ষিণ", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(onClick = { webViewRef?.evaluateJavascript("window.bhumiMap && window.bhumiMap.syncMoveRelativeToOverlay(-0.00015, 0.0);", null) }, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(4.dp)) {
+                            Text("⬅️ পশ্চিম", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(onClick = { webViewRef?.evaluateJavascript("window.bhumiMap && window.bhumiMap.syncMoveRelativeToOverlay(0.00015, 0.0);", null) }, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(4.dp)) {
+                            Text("➡️ পূর্ব", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
 

@@ -1659,14 +1659,17 @@ object PngExporter {
         val pageFtW = (pageWidthPts / 72.0) * scale.feetPerInch * calibrationMultiplier
         val pageFtH = (pageHeightPts / 72.0) * scale.feetPerInch * calibrationMultiplier
 
+        val combinedDagStr = plots.joinToString(", ") { p -> p.dagNumber.ifBlank { "দাগ #${p.plotIndex}" } }
+        val combinedOwnerStr = plots.mapNotNull { it.ownerName.takeIf { s -> s.isNotBlank() } }.distinct().joinToString(", ")
+
         val analysis = DemarcationReportEngine.analyzeNormalizedPolygon(
             polygonNorm = effectivePoly,
             pageFtW = pageFtW,
             pageFtH = pageFtH,
             feetPerInch = scale.feetPerInch,
-            dagNumber = targetPlot.dagNumber.ifBlank { targetPlot.plotIndex.toString() },
+            dagNumber = combinedDagStr,
             khatianNumber = targetPlot.khatianNumber.ifBlank { khatianTitle },
-            ownerName = targetPlot.ownerName,
+            ownerName = combinedOwnerStr,
             sourceName = if (isPdf) "Mouza PDF" else "Mouza Image"
         )
 
