@@ -443,6 +443,13 @@ data class CustomKhatianDocument(
 )
 
 @Serializable
+data class SketchVertexFt(
+    val label: String = "",
+    val xFt: Double = 0.0,
+    val yFt: Double = 0.0
+)
+
+@Serializable
 data class MeasuredPlotHandoff(
     val dagNumber: String = "",
     val khatianNumber: String = "",
@@ -464,6 +471,8 @@ data class MeasuredPlotHandoff(
     val coordinatesSummary: String = "",
     val scaleLabel: String = "",
     val sourceName: String = "Mouza PDF",
-    val timestampMillis: Long = System.currentTimeMillis()
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val sketchVerticesFt: List<SketchVertexFt> = emptyList(),
+    val sketchCropPath: String? = null
 )
 

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,13 +18,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -58,8 +64,12 @@ import com.example.engine.FieldIoQualityAndDeedEngine
 import com.example.engine.UniversalExportEngine
 import com.example.model.DeedTemplateType
 import com.example.model.HistoricalDeedRecord
+import com.example.model.PaperEngineConfig
+import com.example.model.PaperPreset
 import com.example.ui.components.BottomSwipeToastBanner
 import com.example.ui.components.NeuPillChip
+import com.example.ui.components.PaperBackgroundAndUrlControl
+import com.example.ui.components.VintagePaperRenderer
 import com.example.ui.components.VintageStampPaperCard
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
@@ -92,7 +102,24 @@ fun HistoricalDeedRecreationScreen(
     var stainCleanupBw by remember { mutableStateOf(true) }
     var sideBySideView by remember { mutableStateOf(true) }
     var outputTab by remember { mutableIntStateOf(0) } // 0 = Faithful Historical, 1 = Modern Editable Draft
+    var paperCfg by remember { mutableStateOf(VintagePaperRenderer.defaultConfig) }
+    var oldDeedUrlInput by remember { mutableStateOf("") }
+    var isFetchingOldDeedUrl by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
+
+    val customPaperPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            paperCfg = paperCfg.copy(
+                enabled = true,
+                preset = if (paperCfg.preset == PaperPreset.CLEAN_WHITE) PaperPreset.TORN_100_STAMP else paperCfg.preset,
+                customPaperUri = uri.toString()
+            )
+            toast = "কাস্টম পুরাতন কাগজ যুক্ত হয়েছে!"
+        }
+    }
 
     val enhancedBitmap = remember(sourceBitmap, deskewDeg, contrast, stainCleanupBw) {
         sourceBitmap?.let { src ->
@@ -189,6 +216,54 @@ fun HistoricalDeedRecreationScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(if (sideBySideView) "একক ভিউ" else "পাশাপাশি তুলনা")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = oldDeedUrlInput,
+                                onValueChange = { oldDeedUrlInput = it },
+                                label = { Text("স্ক্যান দলিল ছবির লিংক / URL") },
+                                placeholder = { Text("https://example.com/old_deed.png") },
+                                singleLine = true,
+                                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    val raw = oldDeedUrlInput.trim()
+                                    if (raw.isBlank()) {
+                                        toast = "আগে দলিল ছবির লিংক দিন"
+                                        return@Button
+                                    }
+                                    isFetchingOldDeedUrl = true
+                                    scope.launch {
+                                        val loaded = VintagePaperRenderer.preloadUrlBitmap(context, raw, maxSample = 1)
+                                        isFetchingOldDeedUrl = false
+                                        if (loaded != null) {
+                                            oldDeedUrlInput = loaded.first
+                                            sourceBitmap = loaded.second
+                                            record = record.copy(sourceImageUri = loaded.first)
+                                            toast = "✓ লিংক থেকে পুরাতন দলিলের ছবি লোড হয়েছে!"
+                                        } else {
+                                            toast = "লিংক থেকে ছবি লোড করা যায়নি"
+                                        }
+                                    }
+                                },
+                                enabled = !isFetchingOldDeedUrl,
+                                colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                modifier = Modifier.height(52.dp)
+                            ) {
+                                if (isFetchingOldDeedUrl) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                                } else {
+                                    Text("লিংক লোড", maxLines = 1)
+                                }
                             }
                         }
 
@@ -343,7 +418,16 @@ fun HistoricalDeedRecreationScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("৩. পুরাতন কাগজে চূড়ান্ত প্রিভিউ ও রপ্তানি", fontWeight = FontWeight.Bold)
+                        Text("৩. পুরাতন কাগজ (আপলোড / লিংক), প্রিভিউ ও রপ্তানি", fontWeight = FontWeight.Bold)
+                        PaperBackgroundAndUrlControl(
+                            paperConfig = paperCfg,
+                            onUpdateConfig = { updated -> paperCfg = updated },
+                            onPickGalleryImage = {
+                                customPaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            onFeedback = { msg -> toast = msg }
+                        )
+
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             NeuPillChip(
                                 text = "ঐতিহাসিক পুনর্গঠন",
@@ -359,9 +443,10 @@ fun HistoricalDeedRecreationScreen(
 
                         VintageStampPaperCard(
                             headerTitle = if (outputTab == 0) record.title else "আধুনিক পুনঃলিখিত খসড়া — ${record.mouza}",
-                            stampBadge = record.stampValueLabel.ifBlank { "১০০ টাকা (প্রাচীন কাগজ)" },
+                            stampBadge = record.stampValueLabel.ifBlank { paperCfg.preset.badgeBn },
                             serialNumber = "দলিল: ${record.deedNumber.ifBlank { "DRAFT" }}",
-                            disclaimerText = DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_BN
+                            disclaimerText = DocumentAndReportEngine.LEGAL_DRAFT_DISCLAIMER_BN,
+                            paperConfig = paperCfg
                         ) {
                             Text(
                                 text = activeOutputText,
@@ -386,12 +471,15 @@ fun HistoricalDeedRecreationScreen(
                                 onClick = {
                                     val rec = record
                                     val body = activeOutputText
+                                    val pCopy = paperCfg
                                     scope.launch(Dispatchers.IO) {
                                         val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
                                             title = rec.title,
                                             stampValueLabel = rec.stampValueLabel,
                                             serialTag = "দলিল-${rec.deedNumber.ifBlank { "DRAFT" }}",
-                                            bodyText = body
+                                            bodyText = body,
+                                            paperConfig = pCopy,
+                                            context = context
                                         )
                                         val res = ExportStreamWriter.savePngBitmap(context, bmp, "Vintage_Deed_${System.currentTimeMillis()}")
                                         withContext(Dispatchers.Main) { toast = "ভিন্টেজ PNG সেভ: ${res.displayPath}" }
@@ -405,12 +493,15 @@ fun HistoricalDeedRecreationScreen(
                                 onClick = {
                                     val rec = record
                                     val body = activeOutputText
+                                    val pCopy = paperCfg
                                     scope.launch(Dispatchers.IO) {
                                         val bmp = DocumentAndReportEngine.renderVintageLegalBitmap(
                                             title = rec.title,
                                             stampValueLabel = rec.stampValueLabel,
                                             serialTag = "দলিল-${rec.deedNumber.ifBlank { "DRAFT" }}",
-                                            bodyText = body
+                                            bodyText = body,
+                                            paperConfig = pCopy,
+                                            context = context
                                         )
                                         val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Vintage_Deed_${System.currentTimeMillis()}")
                                         withContext(Dispatchers.Main) { toast = "ভিন্টেজ PDF সেভ: ${res.displayPath}" }
@@ -448,7 +539,9 @@ fun HistoricalDeedRecreationScreen(
                                     title = record.title,
                                     stampValueLabel = record.stampValueLabel,
                                     serialTag = "দলিল-${record.deedNumber.ifBlank { "DRAFT" }}",
-                                    bodyText = activeOutputText
+                                    bodyText = activeOutputText,
+                                    paperConfig = paperCfg,
+                                    context = context
                                 )
                                 val printCopy = bmp.copy(Bitmap.Config.ARGB_8888, false)
                                 bmp.recycle()

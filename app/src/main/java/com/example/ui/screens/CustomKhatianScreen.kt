@@ -101,6 +101,7 @@ import com.example.model.KhatianDagEntry
 import com.example.model.KhatianOneClickAnalysis
 import com.example.model.KhatianOwnerEntry
 import com.example.model.PaperPreset
+import com.example.ui.components.PaperBackgroundAndUrlControl
 import com.example.ui.components.VintageStampPaperCard
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
@@ -923,110 +924,22 @@ fun CustomKhatianScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("প্রাচীন খতিয়ান কাগজ ও ফন্ট কাস্টমাইজ", fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
+                    Text("প্রাচীন খতিয়ান কাগজ, ছবির লিংক ও ফন্ট কাস্টমাইজ", fontWeight = FontWeight.Bold)
+                    PaperBackgroundAndUrlControl(
+                        paperConfig = pCfg,
+                        onUpdateConfig = { updated -> viewModel.updatePaperConfig { updated } },
+                        onPickGalleryImage = {
+                            customPaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        presets = listOf(
                             PaperPreset.TORN_KHATIAN_FORM,
                             PaperPreset.CS_SA_LEDGER,
                             PaperPreset.TORN_BLANK_PARCHMENT,
                             PaperPreset.BURNT_DARK_ARCHIVE,
                             PaperPreset.CLEAN_WHITE
-                        ).forEach { preset ->
-                            FilterChip(
-                                selected = pCfg.preset == preset,
-                                onClick = {
-                                    viewModel.updatePaperConfig {
-                                        it.copy(preset = preset, enabled = preset != PaperPreset.CLEAN_WHITE)
-                                    }
-                                },
-                                label = { Text(preset.labelBn, maxLines = 1) }
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                customPaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            modifier = Modifier.weight(1f).testTag("khatian_upload_custom_paper")
-                        ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (pCfg.customPaperUri != null) "নিজস্ব কাগজ বদলান" else "পুরাতন কাগজ আপলোড", maxLines = 1)
-                        }
-                        if (pCfg.customPaperUri != null) {
-                            TextButton(onClick = { viewModel.updatePaperConfig { it.copy(customPaperUri = null) } }) {
-                                Text("রিসেট")
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            "noto_serif" to "Noto Serif",
-                            "noto_sans" to "Noto Sans",
-                            "galada" to "হাতের লেখা"
-                        ).forEach { (id, lbl) ->
-                            FilterChip(
-                                selected = pCfg.fontStyleId == id,
-                                onClick = { viewModel.updatePaperConfig { it.copy(fontStyleId = id) } },
-                                label = { Text(lbl, maxLines = 1) }
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("কাগজ উজ্জ্বলতা", style = MaterialTheme.typography.labelSmall)
-                        Slider(
-                            value = pCfg.paperBrightness,
-                            onValueChange = { v -> viewModel.updatePaperConfig { it.copy(paperBrightness = v) } },
-                            valueRange = 0.7f..1.35f,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("কালি মিশ্রণ (Multiply Blend)", style = MaterialTheme.typography.bodySmall)
-                        Switch(
-                            checked = pCfg.useMultiplyBlend,
-                            onCheckedChange = { on -> viewModel.updatePaperConfig { it.copy(useMultiplyBlend = on) } }
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("ওয়াটারমার্ক (ভূমি সেবা ডিজিটাল)", style = MaterialTheme.typography.bodySmall)
-                        Switch(
-                            checked = pCfg.enableWatermark,
-                            onCheckedChange = { on -> viewModel.updatePaperConfig { it.copy(enableWatermark = on) } }
-                        )
-                    }
+                        ),
+                        onFeedback = { viewModel.showStatusHint(it) }
+                    )
                 }
             }
 

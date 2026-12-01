@@ -18,32 +18,52 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Looper
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,8 +92,13 @@ import com.example.R
 import com.example.model.PaperEngineConfig
 import com.example.model.PaperPreset
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.lang.ref.WeakReference
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -206,16 +231,112 @@ object VintagePaperRenderer {
         }
     }
 
+    fun normalizeUrlOrNull(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank()) return null
+        return when {
+            trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+            trimmed.contains(".") && !trimmed.contains(" ") && !trimmed.contains("://") && !trimmed.startsWith("/") ->
+                "https://$trimmed"
+            else -> null
+        }
+    }
+
+    fun isHttpUrl(uriStr: String?): Boolean {
+        val t = uriStr?.trim().orEmpty()
+        return t.startsWith("http://", ignoreCase = true) || t.startsWith("https://", ignoreCase = true)
+    }
+
+    private fun urlCacheFile(context: Context, urlStr: String): File {
+        val dir = File(context.cacheDir, "paper_url_cache").apply { mkdirs() }
+        val digest = MessageDigest.getInstance("SHA-256").digest(urlStr.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return File(dir, "$hex.img")
+    }
+
+    private fun downloadAndCacheUrlBytesSync(context: Context, urlStr: String): File? = runCatching {
+        val cached = urlCacheFile(context, urlStr)
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+            setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*;q=0.9")
+            connectTimeout = 9000
+            readTimeout = 9000
+        }
+        val code = conn.responseCode
+        if (code in 200..299) {
+            val bytes = conn.inputStream.use { it.readBytes() }
+            conn.disconnect()
+            if (bytes.isEmpty()) return null
+            // Verify decodable bitmap before persisting
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            cached.writeBytes(bytes)
+            cached
+        } else {
+            conn.disconnect()
+            null
+        }
+    }.getOrNull()
+
+    suspend fun preloadUrlBitmap(
+        context: Context,
+        rawUrl: String,
+        maxSample: Int = 1
+    ): Pair<String, Bitmap>? = withContext(Dispatchers.IO) {
+        val normalized = normalizeUrlOrNull(rawUrl) ?: return@withContext null
+        val cacheFile = urlCacheFile(context, normalized)
+        val fileToRead = if (cacheFile.exists() && cacheFile.length() > 0L) {
+            cacheFile
+        } else {
+            downloadAndCacheUrlBytesSync(context, normalized) ?: return@withContext null
+        }
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inSampleSize = maxSample
+        }
+        val bmp = BitmapFactory.decodeFile(fileToRead.absolutePath, opts) ?: run {
+            cacheFile.delete()
+            val refreshed = downloadAndCacheUrlBytesSync(context, normalized) ?: return@withContext null
+            BitmapFactory.decodeFile(refreshed.absolutePath, opts)
+        }
+        bmp?.let { normalized to it }
+    }
+
     internal fun decodeCustomBitmap(context: Context?, uriStr: String?, maxSample: Int = 2): Bitmap? {
         if (context == null || uriStr.isNullOrBlank()) return null
-        return runCatching {
-            val uri = Uri.parse(uriStr)
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val opts = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                    inSampleSize = maxSample
+        val trimmed = uriStr.trim()
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inSampleSize = maxSample
+        }
+        if (isHttpUrl(trimmed)) {
+            val cache = urlCacheFile(context, trimmed)
+            if (cache.exists() && cache.length() > 0L) {
+                runCatching { BitmapFactory.decodeFile(cache.absolutePath, opts) }.getOrNull()?.let { return it }
+            }
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                val downloaded = downloadAndCacheUrlBytesSync(context, trimmed)
+                if (downloaded != null) {
+                    runCatching { BitmapFactory.decodeFile(downloaded.absolutePath, opts) }.getOrNull()?.let { return it }
                 }
-                BitmapFactory.decodeStream(stream, null, opts)
+            }
+            return null
+        }
+        if (trimmed.startsWith("/")) {
+            return runCatching { BitmapFactory.decodeFile(trimmed, opts) }.getOrNull()
+        }
+        return runCatching {
+            val uri = Uri.parse(trimmed)
+            if (uri.scheme.equals("file", ignoreCase = true) && !uri.path.isNullOrBlank()) {
+                BitmapFactory.decodeFile(uri.path, opts)
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, opts)
+                }
             }
         }.getOrNull()
     }
@@ -288,8 +409,9 @@ object VintagePaperRenderer {
         }
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-        // 2. Composite user-uploaded old paper or bundled authentic torn paper artwork
-        val customPaperBmp = decodeCustomBitmap(context, config.customPaperUri, maxSample = 2)
+        // 2. Composite user-uploaded old paper / URL paper OR bundled authentic torn paper artwork
+        val customPaperBmp = decodeCustomBitmap(context, config.customPaperUri, maxSample = 1)
+        val hasCustomPaper = customPaperBmp != null
         val baseResId = when (config.preset) {
             PaperPreset.TORN_KHATIAN_FORM -> R.drawable.bg_old_torn_khatian_paper
             else -> R.drawable.bg_old_torn_paper
@@ -297,23 +419,27 @@ object VintagePaperRenderer {
         val paperBmp = customPaperBmp ?: loadBundledPaperBitmap(context, baseResId)
         val shouldRecyclePaper = customPaperBmp != null
         if (paperBmp != null) {
-            val alpha = if (customPaperBmp != null) {
-                (210 + (config.tearIntensity * 40)).toInt().coerceIn(190, 252)
+            val alpha = if (hasCustomPaper) {
+                248
             } else if (config.readabilityGuard) {
                 (155 + (config.tearIntensity * 65)).toInt().coerceIn(140, 225)
             } else {
                 (190 + (config.tearIntensity * 60)).toInt().coerceIn(170, 250)
             }
             val brightness = config.paperBrightness.coerceIn(0.6f, 1.4f)
-            val darkScale = if (config.preset == PaperPreset.BURNT_DARK_ARCHIVE || config.preset == PaperPreset.CS_SA_LEDGER) 0.90f else 1.0f
+            val darkScale = if (!hasCustomPaper && (config.preset == PaperPreset.BURNT_DARK_ARCHIVE || config.preset == PaperPreset.CS_SA_LEDGER)) 0.90f else 1.0f
             val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 this.alpha = alpha
                 val cm = ColorMatrix().apply {
-                    setScale(brightness * darkScale, brightness * darkScale * 0.98f, brightness * darkScale * 0.93f, 1f)
+                    if (hasCustomPaper) {
+                        setScale(brightness, brightness, brightness, 1f)
+                    } else {
+                        setScale(brightness * darkScale, brightness * darkScale * 0.98f, brightness * darkScale * 0.93f, 1f)
+                    }
                 }
                 colorFilter = ColorMatrixColorFilter(cm)
             }
-            val inset = (w * 0.008f) * config.tearIntensity
+            val inset = if (hasCustomPaper) 0f else (w * 0.008f) * config.tearIntensity
             canvas.drawBitmap(
                 paperBmp,
                 Rect(0, 0, paperBmp.width, paperBmp.height),
@@ -321,6 +447,39 @@ object VintagePaperRenderer {
                 bmpPaint
             )
             if (shouldRecyclePaper) paperBmp.recycle()
+        }
+
+        // If user supplied their own custom paper (gallery photo or URL), keep it pristine:
+        // skip procedural tea stains, folds, pinholes, ragged tear notches, duplicate double-borders & 100Tk crest!
+        if (hasCustomPaper) {
+            val marginInset = 34f
+            val sealBmp = decodeCustomSealBitmap(context, config.customSealUri)
+            if (sealBmp != null) {
+                val targetSize = min(130f, w * 0.11f)
+                val dst = RectF(
+                    w - marginInset - targetSize - 26f,
+                    h - marginInset - targetSize - 56f,
+                    w - marginInset - 26f,
+                    h - marginInset - 56f
+                )
+                val sealPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = 205 }
+                canvas.drawBitmap(sealBmp, null, dst, sealPaint)
+                sealBmp.recycle()
+            }
+            if (config.enableWatermark) {
+                val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.argb(18, 107, 76, 37)
+                    textSize = (w * 0.045f).coerceIn(44f, 88f)
+                    typeface = resolveBanglaTypeface(context, config.fontStyleId, bold = true)
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.save()
+                canvas.translate(w / 2f, h / 2f)
+                canvas.rotate(-26f)
+                canvas.drawText("ভূমি সেবা ডিজিটাল", 0f, 0f, wmPaint)
+                canvas.restore()
+            }
+            return marginInset + 28f
         }
 
         // 3. Deterministic procedural paper fibers, foxing/tea stains, fold creases & pinholes
@@ -660,16 +819,23 @@ fun VintageStampPaperCard(
 
     var customImageBmp by remember(paperConfig.customPaperUri) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(paperConfig.customPaperUri) {
-        customImageBmp = if (paperConfig.customPaperUri.isNullOrBlank()) {
+        val uriStr = paperConfig.customPaperUri
+        customImageBmp = if (uriStr.isNullOrBlank()) {
             null
         } else {
             withContext(Dispatchers.IO) {
-                VintagePaperRenderer.decodeCustomBitmap(context, paperConfig.customPaperUri, maxSample = 2)?.asImageBitmap()
+                val bmp = if (VintagePaperRenderer.isHttpUrl(uriStr)) {
+                    VintagePaperRenderer.preloadUrlBitmap(context, uriStr, maxSample = 2)?.second
+                } else {
+                    VintagePaperRenderer.decodeCustomBitmap(context, uriStr, maxSample = 2)
+                }
+                bmp?.asImageBitmap()
             }
         }
     }
 
-    val parchmentBrush = if (isOldPaper) {
+    val hasCustomImg = customImageBmp != null
+    val parchmentBrush = if (isOldPaper && !hasCustomImg) {
         Brush.verticalGradient(
             colors = listOf(
                 Color(0xFFF7EBD0),
@@ -681,8 +847,8 @@ fun VintageStampPaperCard(
         Brush.verticalGradient(listOf(Color.White, Color(0xFFFAFAFA)))
     }
 
-    val borderBrown = if (isOldPaper) Color(0xFF6B4C25) else Color(0xFF0F6B54)
-    val borderInner = if (isOldPaper) Color(0xFF174E3D) else Color(0xFF0F6B54).copy(alpha = 0.45f)
+    val borderBrown = if (hasCustomImg) Color.Transparent else if (isOldPaper) Color(0xFF6B4C25) else Color(0xFF0F6B54)
+    val borderInner = if (hasCustomImg) Color(0x336B4C25) else if (isOldPaper) Color(0xFF174E3D) else Color(0xFF0F6B54).copy(alpha = 0.45f)
     val brightness = paperConfig.paperBrightness.coerceIn(0.6f, 1.4f)
     val brightnessFilter = remember(brightness) {
         ColorFilter.colorMatrix(
@@ -697,38 +863,36 @@ fun VintageStampPaperCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(parchmentBrush)
-            .border(2.dp, borderBrown, RoundedCornerShape(14.dp))
-            .padding(5.dp)
+            .border(if (hasCustomImg) 1.dp else 2.dp, borderBrown, RoundedCornerShape(14.dp))
+            .padding(if (hasCustomImg) 2.dp else 5.dp)
             .border(1.dp, borderInner, RoundedCornerShape(10.dp))
     ) {
-        if (isOldPaper) {
+        val customImg = customImageBmp
+        if (customImg != null) {
+            Image(
+                bitmap = customImg,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                colorFilter = brightnessFilter,
+                modifier = Modifier
+                    .matchParentSize()
+                    .alpha(0.92f)
+            )
+        } else if (isOldPaper) {
             val paperDrawableRes = when (paperConfig.preset) {
                 PaperPreset.TORN_100_STAMP -> R.drawable.bg_old_torn_stamp_paper
                 PaperPreset.TORN_KHATIAN_FORM -> R.drawable.bg_old_torn_khatian_paper
                 else -> R.drawable.bg_old_torn_paper
             }
-            val customImg = customImageBmp
-            if (customImg != null) {
-                Image(
-                    bitmap = customImg,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    colorFilter = brightnessFilter,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .alpha(if (paperConfig.readabilityGuard) 0.45f else 0.7f)
-                )
-            } else {
-                Image(
-                    painter = painterResource(id = paperDrawableRes),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    colorFilter = brightnessFilter,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .alpha(if (paperConfig.readabilityGuard) 0.24f else 0.42f)
-                )
-            }
+            Image(
+                painter = painterResource(id = paperDrawableRes),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                colorFilter = brightnessFilter,
+                modifier = Modifier
+                    .matchParentSize()
+                    .alpha(if (paperConfig.readabilityGuard) 0.24f else 0.42f)
+            )
 
             // Procedural aged paper spots and traditional mid-fold crease overlay
             Canvas(modifier = Modifier.matchParentSize()) {
@@ -777,7 +941,7 @@ fun VintageStampPaperCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                color = if (isOldPaper) Color(0x22174E3D) else Color(0x120F6B54),
+                color = if (hasCustomImg) Color(0xCCFAF6EC) else if (isOldPaper) Color(0x22174E3D) else Color(0x120F6B54),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -849,3 +1013,185 @@ fun VintageStampPaperCard(
         }
     }
 }
+
+/**
+ * Shared control block for Custom Paper Presets, Gallery Image Upload, Image URL / Link Loading,
+ * Fonts, Brightness, Multiply Blend & Watermark across Khatian, Deed, Report & Historical Deed screens.
+ */
+@Composable
+fun PaperBackgroundAndUrlControl(
+    paperConfig: PaperEngineConfig,
+    onUpdateConfig: (PaperEngineConfig) -> Unit,
+    onPickGalleryImage: () -> Unit,
+    presets: List<PaperPreset> = PaperPreset.entries,
+    onFeedback: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var urlInput by remember(paperConfig.customPaperUri) {
+        mutableStateOf(
+            if (VintagePaperRenderer.isHttpUrl(paperConfig.customPaperUri)) {
+                paperConfig.customPaperUri.orEmpty()
+            } else ""
+        )
+    }
+    var isFetchingUrl by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            presets.forEach { preset ->
+                FilterChip(
+                    selected = paperConfig.preset == preset,
+                    onClick = {
+                        onUpdateConfig(paperConfig.copy(preset = preset, enabled = preset != PaperPreset.CLEAN_WHITE))
+                    },
+                    label = { Text(preset.labelBn, maxLines = 1) }
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onPickGalleryImage,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (paperConfig.customPaperUri != null) "নিজস্ব কাগজ বদলান" else "পুরাতন কাগজ আপলোড",
+                    maxLines = 1
+                )
+            }
+            if (!paperConfig.customPaperUri.isNullOrBlank()) {
+                TextButton(onClick = {
+                    urlInput = ""
+                    onUpdateConfig(paperConfig.copy(customPaperUri = null))
+                    onFeedback("নিজস্ব কাগজ রিসেট হয়েছে")
+                }) {
+                    Text("রিসেট")
+                }
+            }
+        }
+
+        // Image Link / URL Input + Load Button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                label = { Text("ছবির লিংক / URL (https://...)") },
+                placeholder = { Text("https://example.com/paper.png") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = {
+                    val raw = urlInput.trim()
+                    if (raw.isBlank()) {
+                        onFeedback("আগে ছবির লিংক / URL দিন")
+                        return@Button
+                    }
+                    isFetchingUrl = true
+                    scope.launch {
+                        val loaded = VintagePaperRenderer.preloadUrlBitmap(context, raw, maxSample = 1)
+                        isFetchingUrl = false
+                        if (loaded != null) {
+                            val (normalizedUrl, bmp) = loaded
+                            bmp.recycle()
+                            urlInput = normalizedUrl
+                            onUpdateConfig(paperConfig.copy(customPaperUri = normalizedUrl, enabled = true))
+                            onFeedback("✓ ছবির লিংক সফলভাবে লোড হয়েছে")
+                        } else {
+                            onFeedback("ছবির লিংক লোড করা যায়নি — সঠিক ইমেজ URL দিন")
+                        }
+                    }
+                },
+                enabled = !isFetchingUrl,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F6B54)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                modifier = Modifier.height(52.dp)
+            ) {
+                if (isFetchingUrl) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                } else {
+                    Text("লিংক লোড", maxLines = 1)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                "noto_serif" to "Noto Serif (সরকারি)",
+                "noto_sans" to "Noto Sans (আধুনিক)",
+                "galada" to "হাতের লেখা (Galada)"
+            ).forEach { (id, lbl) ->
+                FilterChip(
+                    selected = paperConfig.fontStyleId == id,
+                    onClick = { onUpdateConfig(paperConfig.copy(fontStyleId = id)) },
+                    label = { Text(lbl, maxLines = 1) }
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("কাগজ উজ্জ্বলতা", style = MaterialTheme.typography.labelSmall)
+            Slider(
+                value = paperConfig.paperBrightness,
+                onValueChange = { onUpdateConfig(paperConfig.copy(paperBrightness = it)) },
+                valueRange = 0.7f..1.35f,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("কালি মিশ্রণ (Multiply Blend)", style = MaterialTheme.typography.bodySmall)
+            Switch(
+                checked = paperConfig.useMultiplyBlend,
+                onCheckedChange = { onUpdateConfig(paperConfig.copy(useMultiplyBlend = it)) }
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("ওয়াটারমার্ক (ভূমি সেবা ডিজিটাল)", style = MaterialTheme.typography.bodySmall)
+            Switch(
+                checked = paperConfig.enableWatermark,
+                onCheckedChange = { onUpdateConfig(paperConfig.copy(enableWatermark = it)) }
+            )
+        }
+    }
+}
+

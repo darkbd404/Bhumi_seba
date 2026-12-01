@@ -73,6 +73,7 @@ import com.example.model.PaperEngineConfig
 import com.example.model.PaperPreset
 import com.example.model.SavedSurveyProject
 import com.example.ui.components.BottomSwipeToastBanner
+import com.example.ui.components.PaperBackgroundAndUrlControl
 import com.example.ui.components.VintagePaperRenderer
 import com.example.ui.components.VintageStampPaperCard
 import com.example.ui.components.resolveComposeFontFamily
@@ -467,48 +468,24 @@ fun DeedStudioScreen(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            PaperPreset.entries.forEach { preset ->
-                                FilterChip(
-                                    selected = paperCfg.preset == preset,
-                                    onClick = {
-                                        paperCfg = paperCfg.copy(preset = preset, enabled = preset != PaperPreset.CLEAN_WHITE)
-                                        doc = doc.copy(paperConfig = paperCfg)
-                                    },
-                                    label = { Text(preset.labelBn, maxLines = 1) }
-                                )
-                            }
-                        }
+                        PaperBackgroundAndUrlControl(
+                            paperConfig = paperCfg,
+                            onUpdateConfig = { updated ->
+                                paperCfg = updated
+                                doc = doc.copy(paperConfig = updated)
+                            },
+                            onPickGalleryImage = {
+                                customPaperLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            onFeedback = { msg -> toast = msg }
+                        )
 
-                        // Custom Old Paper Upload + Page Size + Fonts + Brightness + Multiply + Watermark
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    customPaperLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                                modifier = Modifier.weight(1f).testTag("deed_upload_custom_paper")
-                            ) {
-                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (paperCfg.customPaperUri != null) "নিজস্ব কাগজ বদলান" else "পুরাতন কাগজ আপলোড", maxLines = 1)
-                            }
-                            if (paperCfg.customPaperUri != null) {
-                                TextButton(onClick = {
-                                    paperCfg = paperCfg.copy(customPaperUri = null)
-                                    doc = doc.copy(paperConfig = paperCfg)
-                                }) {
-                                    Text("রিসেট")
-                                }
-                            }
+                            Text("কাগজের মাপ:", style = MaterialTheme.typography.bodySmall)
                             listOf("A4", "Legal").forEach { ps ->
                                 FilterChip(
                                     selected = pageSize == ps,
@@ -516,76 +493,6 @@ fun DeedStudioScreen(
                                     label = { Text(ps) }
                                 )
                             }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf(
-                                "noto_serif" to "Noto Serif (সরকারি)",
-                                "noto_sans" to "Noto Sans (আধুনিক)",
-                                "galada" to "হাতের লেখা (Galada)"
-                            ).forEach { (id, lbl) ->
-                                FilterChip(
-                                    selected = paperCfg.fontStyleId == id,
-                                    onClick = {
-                                        paperCfg = paperCfg.copy(fontStyleId = id)
-                                        doc = doc.copy(paperConfig = paperCfg)
-                                    },
-                                    label = { Text(lbl, maxLines = 1) }
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("কাগজ উজ্জ্বলতা", style = MaterialTheme.typography.labelSmall)
-                            Slider(
-                                value = paperCfg.paperBrightness,
-                                onValueChange = {
-                                    paperCfg = paperCfg.copy(paperBrightness = it)
-                                    doc = doc.copy(paperConfig = paperCfg)
-                                },
-                                valueRange = 0.7f..1.35f,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("কালি মিশ্রণ (Multiply Blend)", style = MaterialTheme.typography.bodySmall)
-                            Switch(
-                                checked = paperCfg.useMultiplyBlend,
-                                onCheckedChange = {
-                                    paperCfg = paperCfg.copy(useMultiplyBlend = it)
-                                    doc = doc.copy(paperConfig = paperCfg)
-                                }
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("ওয়াটারমার্ক (ভূমি সেবা ডিজিটাল)", style = MaterialTheme.typography.bodySmall)
-                            Switch(
-                                checked = paperCfg.enableWatermark,
-                                onCheckedChange = {
-                                    paperCfg = paperCfg.copy(enableWatermark = it)
-                                    doc = doc.copy(paperConfig = paperCfg)
-                                }
-                            )
                         }
 
                         Row(

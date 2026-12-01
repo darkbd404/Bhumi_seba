@@ -239,4 +239,56 @@ class ExampleUnitTest {
         assertTrue(kml.contains("<kml") && kml.contains("<Polygon>"))
         assertTrue(dxf.contains("LWPOLYLINE") && dxf.contains("EOF"))
     }
+
+    @Test
+    fun demarcationPolygon_preservesNorthUpYOrientation_andExportModesOrder() {
+        val rectNorm = listOf(
+            0.20f to 0.20f, // Top-Left (should have higher yFt)
+            0.70f to 0.20f, // Top-Right
+            0.70f to 0.70f, // Bottom-Right (should have lower yFt)
+            0.20f to 0.70f  // Bottom-Left
+        )
+        val analysis = com.example.engine.DemarcationReportEngine.analyzeNormalizedPolygon(
+            polygonNorm = rectNorm,
+            pageFtW = 1000.0,
+            pageFtH = 1000.0,
+            feetPerInch = 330.0
+        )
+        assertTrue(
+            "Top vertex (ny=0.20) must have strictly larger yFt than bottom vertex (ny=0.70) to avoid vertical flip",
+            analysis.vertices[0].yFt > analysis.vertices[2].yFt
+        )
+        assertEquals(800.0, analysis.vertices[0].yFt, 0.01)
+        assertEquals(300.0, analysis.vertices[2].yFt, 0.01)
+
+        // Verify top edge runs East (~90 deg) and right edge runs South (~180 deg)
+        assertEquals(90.0, analysis.edges[0].bearingDeg, 0.5)
+        assertEquals(180.0, analysis.edges[1].bearingDeg, 0.5)
+
+        val modes = com.example.engine.DemarcationExportMode.entries
+        assertEquals(com.example.engine.DemarcationExportMode.DEMARCATION_ONLY, modes[0])
+        assertEquals(com.example.engine.DemarcationExportMode.DUAL_SIDE_BY_SIDE, modes[1])
+        assertEquals(com.example.engine.DemarcationExportMode.MOUZA_ONLY, modes[2])
+        assertEquals(com.example.engine.DemarcationExportMode.MOUZA_REPORT, modes[3])
+    }
+
+    @Test
+    fun vintagePaperUrlHelper_validatesHttpAndHttpsUrls() {
+        assertEquals(
+            "https://www.salam.whf.bz/Dalil.png",
+            com.example.ui.components.VintagePaperRenderer.normalizeUrlOrNull("  https://www.salam.whf.bz/Dalil.png  ")
+        )
+        assertEquals(
+            "http://example.com/Khotan.png",
+            com.example.ui.components.VintagePaperRenderer.normalizeUrlOrNull("http://example.com/Khotan.png")
+        )
+        assertEquals(
+            null,
+            com.example.ui.components.VintagePaperRenderer.normalizeUrlOrNull("content://media/external/images/1")
+        )
+        assertEquals(
+            null,
+            com.example.ui.components.VintagePaperRenderer.normalizeUrlOrNull("   ")
+        )
+    }
 }

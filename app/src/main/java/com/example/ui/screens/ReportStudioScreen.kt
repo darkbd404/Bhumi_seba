@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,13 +67,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.WorkstationRepository
+import com.example.engine.DemarcationReportEngine
 import com.example.engine.DocumentAndReportEngine
 import com.example.engine.ExportStreamWriter
 import com.example.model.PaperPreset
+import com.example.model.SketchVertexFt
 import com.example.model.SurveyReportConfig
 import com.example.model.SurveyReportType
 import com.example.model.SurveyorProfile
 import com.example.ui.components.BottomSwipeToastBanner
+import com.example.ui.components.PaperBackgroundAndUrlControl
 import com.example.ui.components.VintagePaperRenderer
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalNeuPalette
@@ -114,6 +120,11 @@ fun ReportStudioScreen(
     }
     var paperCfg by remember { mutableStateOf(VintagePaperRenderer.defaultConfig) }
     var cropInsetBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var handoffSketchVertices by remember { mutableStateOf<List<SketchVertexFt>>(emptyList()) }
+    var handoffDagLabel by remember { mutableStateOf("") }
+    var handoffAreaDecimal by remember { mutableStateOf(0.0) }
+    var cropUrlInput by remember { mutableStateOf("") }
+    var isLoadingCropUrl by remember { mutableStateOf(false) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
 
@@ -164,7 +175,7 @@ fun ReportStudioScreen(
                 h.curvedBoundaryText.takeIf { it.isNotBlank() }?.let { "আঁকাবাঁকা সীমানা: $it" },
                 h.boundariesCompassText.takeIf { it.isNotBlank() }?.replace("\n", " | ")
             ).joinToString("\n")
-            cfg = cfg.copy(
+            val loadedCfg = cfg.copy(
                 reportType = SurveyReportType.DEMARCATION_REPORT,
                 title = "মৌজা ডিমার্কেশন ও পরিমাপ রিপোর্ট (${h.sourceName})",
                 ownerName = h.ownerName.ifBlank { cfg.ownerName },
@@ -179,7 +190,27 @@ fun ReportStudioScreen(
                 coordinatesText = h.coordinatesSummary.ifBlank { cfg.coordinatesText },
                 remarks = remarksCombined.ifBlank { cfg.remarks }
             )
-            toast = "${h.sourceName} থেকে ডিমার্কেশন তথ্য রিপোর্টে লোড হয়েছে!"
+            cfg = loadedCfg
+            handoffSketchVertices = h.sketchVerticesFt
+            handoffDagLabel = h.dagNumber
+            handoffAreaDecimal = h.areaDecimal
+            val resolvedInset = withContext(Dispatchers.IO) {
+                val cropFromFile = h.sketchCropPath?.takeIf { it.isNotBlank() }?.let { path ->
+                    runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+                }
+                cropFromFile ?: if (h.sketchVerticesFt.size >= 3) {
+                    DemarcationReportEngine.buildMiniFieldSketchBitmap(
+                        verticesFt = h.sketchVerticesFt,
+                        dagLabel = h.dagNumber,
+                        areaDecimal = h.areaDecimal,
+                        sizePx = 520
+                    )
+                } else null
+            }
+            if (resolvedInset != null) {
+                cropInsetBmp = resolvedInset
+            }
+            toast = "${h.sourceName} থেকে ডিমার্কেশন তথ্য ও নকশা স্কেচ রিপোর্টে লোড হয়েছে!"
         }
     }
 
@@ -340,86 +371,80 @@ fun ReportStudioScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("৩. প্রাচীন কাগজ, ফন্ট ও ম্যাপ স্কেচ ইনসেট", fontWeight = FontWeight.Bold)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            PaperPreset.entries.forEach { preset ->
-                                FilterChip(
-                                    selected = paperCfg.preset == preset,
-                                    onClick = { paperCfg = paperCfg.copy(preset = preset, enabled = preset != PaperPreset.CLEAN_WHITE) },
-                                    label = { Text(preset.labelBn, maxLines = 1) }
-                                )
-                            }
-                        }
+                        Text("৩. প্রাচীন কাগজ, ছবির লিংক, ফন্ট ও ম্যাপ স্কেচ ইনসেট", fontWeight = FontWeight.Bold)
+                        PaperBackgroundAndUrlControl(
+                            paperConfig = paperCfg,
+                            onUpdateConfig = { updated -> paperCfg = updated },
+                            onPickGalleryImage = {
+                                customPaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            onFeedback = { msg -> toast = msg }
+                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
-                                onClick = { customPaperPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (paperCfg.customPaperUri != null) "কাগজ বদলান" else "পুরাতন কাগজ", maxLines = 1)
-                            }
                             OutlinedButton(
                                 onClick = { cropInsetPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (cropInsetBmp != null) "স্কেচ বদলান" else "ক্রপ স্কেচ যোগ", maxLines = 1)
+                                Text(if (cropInsetBmp != null) "স্কেচ বদলান" else "ক্রপ স্কেচ আপলোড", maxLines = 1)
                             }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                "noto_serif" to "Noto Serif",
-                                "noto_sans" to "Noto Sans",
-                                "galada" to "হাতের লেখা"
-                            ).forEach { (id, lbl) ->
-                                FilterChip(
-                                    selected = paperCfg.fontStyleId == id,
-                                    onClick = { paperCfg = paperCfg.copy(fontStyleId = id) },
-                                    label = { Text(lbl, maxLines = 1) }
-                                )
+                            if (cropInsetBmp != null) {
+                                TextButton(onClick = { cropInsetBmp = null; cropUrlInput = "" }) {
+                                    Text("স্কেচ সরান")
+                                }
                             }
                         }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("উজ্জ্বলতা", style = MaterialTheme.typography.labelSmall)
-                            Slider(
-                                value = paperCfg.paperBrightness,
-                                onValueChange = { paperCfg = paperCfg.copy(paperBrightness = it) },
-                                valueRange = 0.7f..1.35f,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("কালি মিশ্রণ (Multiply) ও ওয়াটারমার্ক", style = MaterialTheme.typography.bodySmall)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Switch(checked = paperCfg.useMultiplyBlend, onCheckedChange = { paperCfg = paperCfg.copy(useMultiplyBlend = it) })
-                                Switch(checked = paperCfg.enableWatermark, onCheckedChange = { paperCfg = paperCfg.copy(enableWatermark = it) })
+                            OutlinedTextField(
+                                value = cropUrlInput,
+                                onValueChange = { cropUrlInput = it },
+                                label = { Text("স্কেচ / নকশা ছবির লিংক (ঐচ্ছিক)") },
+                                placeholder = { Text("https://example.com/moza_sketch.png") },
+                                singleLine = true,
+                                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    val raw = cropUrlInput.trim()
+                                    if (raw.isBlank()) {
+                                        toast = "আগে স্কেচ ছবির লিংক দিন"
+                                        return@Button
+                                    }
+                                    isLoadingCropUrl = true
+                                    scope.launch {
+                                        val loaded = VintagePaperRenderer.preloadUrlBitmap(context, raw, maxSample = 1)
+                                        isLoadingCropUrl = false
+                                        if (loaded != null) {
+                                            cropUrlInput = loaded.first
+                                            cropInsetBmp = loaded.second
+                                            toast = "✓ স্কেচ লিংক থেকে ইনসেট লোড হয়েছে"
+                                        } else {
+                                            toast = "স্কেচ লিংক লোড করা যায়নি"
+                                        }
+                                    }
+                                },
+                                enabled = !isLoadingCropUrl,
+                                colors = ButtonDefaults.buttonColors(containerColor = TealSecondary),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                modifier = Modifier.height(52.dp)
+                            ) {
+                                if (isLoadingCropUrl) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                                } else {
+                                    Text("স্কেচ লোড", maxLines = 1)
+                                }
                             }
                         }
 
@@ -434,7 +459,10 @@ fun ReportStudioScreen(
                                         profile = surveyorProfile,
                                         overridePaperConfig = paperCfg,
                                         cropInsetBitmap = cropInsetBmp,
-                                        context = context
+                                        context = context,
+                                        fallbackSketchVerticesFt = handoffSketchVertices,
+                                        fallbackDagLabel = handoffDagLabel,
+                                        fallbackAreaDecimal = handoffAreaDecimal
                                     )
                                     toast = "${cfg.pageSize} (${cfg.orientation}) রিপোর্ট প্রিভিউ প্রস্তুত!"
                                 },
@@ -466,9 +494,19 @@ fun ReportStudioScreen(
                                     val cfgCopy = cfg
                                     val pCopy = paperCfg
                                     val insetCopy = cropInsetBmp
+                                    val vertsCopy = handoffSketchVertices
+                                    val dagCopy = handoffDagLabel
+                                    val areaCopy = handoffAreaDecimal
                                     scope.launch(Dispatchers.IO) {
                                         val bmp = DocumentAndReportEngine.renderSurveyReportBitmap(
-                                            cfgCopy, surveyorProfile, pCopy, insetCopy, context
+                                            config = cfgCopy,
+                                            profile = surveyorProfile,
+                                            overridePaperConfig = pCopy,
+                                            cropInsetBitmap = insetCopy,
+                                            context = context,
+                                            fallbackSketchVerticesFt = vertsCopy,
+                                            fallbackDagLabel = dagCopy,
+                                            fallbackAreaDecimal = areaCopy
                                         )
                                         val res = ExportStreamWriter.savePngBitmap(context, bmp, "Report_${cfgCopy.pageSize}_${System.currentTimeMillis()}")
                                         withContext(Dispatchers.Main) { toast = "রিপোর্ট PNG সেভ: ${res.displayPath}" }
@@ -485,9 +523,19 @@ fun ReportStudioScreen(
                                     val cfgCopy = cfg
                                     val pCopy = paperCfg
                                     val insetCopy = cropInsetBmp
+                                    val vertsCopy = handoffSketchVertices
+                                    val dagCopy = handoffDagLabel
+                                    val areaCopy = handoffAreaDecimal
                                     scope.launch(Dispatchers.IO) {
                                         val bmp = DocumentAndReportEngine.renderSurveyReportBitmap(
-                                            cfgCopy, surveyorProfile, pCopy, insetCopy, context
+                                            config = cfgCopy,
+                                            profile = surveyorProfile,
+                                            overridePaperConfig = pCopy,
+                                            cropInsetBitmap = insetCopy,
+                                            context = context,
+                                            fallbackSketchVerticesFt = vertsCopy,
+                                            fallbackDagLabel = dagCopy,
+                                            fallbackAreaDecimal = areaCopy
                                         )
                                         val res = ExportStreamWriter.savePdfBitmap(context, bmp, "Report_${cfgCopy.pageSize}_${System.currentTimeMillis()}")
                                         withContext(Dispatchers.Main) { toast = "রিপোর্ট PDF সেভ: ${res.displayPath}" }
@@ -543,7 +591,16 @@ fun ReportStudioScreen(
                                 if (paperCfg.textOffsetX != 0f || paperCfg.textOffsetY != 0f) {
                                     TextButton(onClick = {
                                         paperCfg = paperCfg.copy(textOffsetX = 0f, textOffsetY = 0f)
-                                        previewBmp = DocumentAndReportEngine.renderSurveyReportBitmap(cfg, surveyorProfile, paperCfg, cropInsetBmp, context)
+                                        previewBmp = DocumentAndReportEngine.renderSurveyReportBitmap(
+                                            config = cfg,
+                                            profile = surveyorProfile,
+                                            overridePaperConfig = paperCfg,
+                                            cropInsetBitmap = cropInsetBmp,
+                                            context = context,
+                                            fallbackSketchVerticesFt = handoffSketchVertices,
+                                            fallbackDagLabel = handoffDagLabel,
+                                            fallbackAreaDecimal = handoffAreaDecimal
+                                        )
                                     }) {
                                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -571,7 +628,14 @@ fun ReportStudioScreen(
                                             },
                                             onDragEnd = {
                                                 previewBmp = DocumentAndReportEngine.renderSurveyReportBitmap(
-                                                    cfg, surveyorProfile, paperCfg, cropInsetBmp, context
+                                                    config = cfg,
+                                                    profile = surveyorProfile,
+                                                    overridePaperConfig = paperCfg,
+                                                    cropInsetBitmap = cropInsetBmp,
+                                                    context = context,
+                                                    fallbackSketchVerticesFt = handoffSketchVertices,
+                                                    fallbackDagLabel = handoffDagLabel,
+                                                    fallbackAreaDecimal = handoffAreaDecimal
                                                 )
                                             }
                                         )

@@ -11,12 +11,16 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.Base64
 import com.example.model.DeedDraftDocument
 import com.example.model.DeedTemplateType
 import com.example.model.OcrExtractedField
 import com.example.model.PaperEngineConfig
 import com.example.model.PaperPreset
+import com.example.model.SketchVertexFt
 import com.example.model.SurveyReportConfig
 import com.example.model.SurveyorProfile
 import com.example.ui.components.VintagePaperRenderer
@@ -396,23 +400,44 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
         context: Context? = null,
         pageSize: String = "A4"
     ): Bitmap {
-        val wrappedLines = mutableListOf<String>()
-        bodyText.lines().forEach { raw ->
-            if (raw.length <= 80) {
-                wrappedLines.add(raw)
-            } else {
-                var idx = 0
-                while (idx < raw.length) {
-                    val end = (idx + 80).coerceAtMost(raw.length)
-                    wrappedLines.add(raw.substring(idx, end))
-                    idx = end
-                }
-            }
-        }
         val w = 1654
         val minH = if (pageSize.equals("Legal", ignoreCase = true)) 2722 else 2339
-        val lineH = 34
-        val h = maxOf(minH, 460 + wrappedLines.size * lineH)
+        val offsetX = (paperConfig.textOffsetX * 3f).coerceIn(-40f, 180f)
+        val offsetY = (paperConfig.textOffsetY * 3f).coerceIn(-60f, 260f)
+        val startX = (68f + offsetX).coerceIn(48f, 260f)
+        val maxTextWidth = (w - startX - 68f).toInt().coerceAtLeast(600)
+
+        val headingColor = VintagePaperRenderer.inkColorFor(paperConfig, heading = true)
+        val bodyColor = VintagePaperRenderer.inkColorFor(paperConfig, heading = false)
+        val normalTf = VintagePaperRenderer.resolveBanglaTypeface(context, paperConfig.fontStyleId, bold = false)
+        val boldTf = VintagePaperRenderer.resolveBanglaTypeface(context, paperConfig.fontStyleId, bold = true)
+        val baseInkPaint = VintagePaperRenderer.createInkPaint(
+            context = context,
+            config = paperConfig,
+            heading = false,
+            textSize = 24f,
+            bold = false
+        )
+
+        val paragraphs = bodyText.lines()
+        val layouts = paragraphs.map { para ->
+            val isHeading = para.startsWith("===") || para.matches(Regex("^[১২৩৪৫৬৭৮৯1-9]\\.\\s.*"))
+            val tp = TextPaint(baseInkPaint).apply {
+                typeface = if (isHeading) boldTf else normalTf
+                isFakeBoldText = isHeading
+                color = if (isHeading) headingColor else bodyColor
+            }
+            val safeText = para.ifEmpty { " " }
+            StaticLayout.Builder.obtain(safeText, 0, safeText.length, tp, maxTextWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(6f, 1.0f)
+                .setIncludePad(false)
+                .build()
+        }
+
+        val totalBodyHeight = layouts.sumOf { it.height + 6 }
+        val estHeaderReserve = if (paperConfig.customPaperUri.isNullOrBlank()) 440 else 160
+        val h = maxOf(minH, estHeaderReserve + totalBodyHeight + 130)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
@@ -429,40 +454,32 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
             showLegalDisclaimer = true
         ) + 26f
 
-        val offsetX = (paperConfig.textOffsetX * 3f).coerceIn(-40f, 180f)
-        val offsetY = (paperConfig.textOffsetY * 3f).coerceIn(-60f, 260f)
-        val startX = (68f + offsetX).coerceIn(48f, 260f)
-        var y = (baseStartY + offsetY).coerceIn(110f, h - 200f)
+        var y = (baseStartY + offsetY).coerceIn(96f, h - 200f)
 
-        val noticePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val noticePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = VintagePaperRenderer.INK_RED_SEAL
             textSize = 21f
-            typeface = VintagePaperRenderer.resolveBanglaTypeface(context, paperConfig.fontStyleId, bold = true)
+            typeface = boldTf
             isFakeBoldText = true
         }
-        canvas.drawText(disclaimer.take(96), startX, y, noticePaint)
-        y += 42f
+        val noticeLayout = StaticLayout.Builder.obtain(disclaimer, 0, disclaimer.length, noticePaint, maxTextWidth)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setIncludePad(false)
+            .build()
+        canvas.save()
+        canvas.translate(startX, y)
+        noticeLayout.draw(canvas)
+        canvas.restore()
+        y += noticeLayout.height + 22f
 
-        val headingColor = VintagePaperRenderer.inkColorFor(paperConfig, heading = true)
-        val bodyColor = VintagePaperRenderer.inkColorFor(paperConfig, heading = false)
-        val normalTf = VintagePaperRenderer.resolveBanglaTypeface(context, paperConfig.fontStyleId, bold = false)
-        val boldTf = VintagePaperRenderer.resolveBanglaTypeface(context, paperConfig.fontStyleId, bold = true)
-        val bodyPaint = VintagePaperRenderer.createInkPaint(
-            context = context,
-            config = paperConfig,
-            heading = false,
-            textSize = 24f,
-            bold = false
-        )
-        wrappedLines.forEach { ln ->
-            if (y < h - 78f) {
-                val isHeading = ln.startsWith("===") || ln.matches(Regex("^[১২৩৪৫৬৭৮৯1-9]\\.\\s.*"))
-                bodyPaint.isFakeBoldText = isHeading
-                bodyPaint.typeface = if (isHeading) boldTf else normalTf
-                bodyPaint.color = if (isHeading) headingColor else bodyColor
-                canvas.drawText(ln, startX, y, bodyPaint)
+        layouts.forEach { layout ->
+            if (y + layout.height < h - 68f) {
+                canvas.save()
+                canvas.translate(startX, y)
+                layout.draw(canvas)
+                canvas.restore()
             }
-            y += lineH
+            y += layout.height + 6f
         }
         return bmp
     }
@@ -473,7 +490,10 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
         profile: SurveyorProfile = SurveyorProfile(),
         overridePaperConfig: PaperEngineConfig = VintagePaperRenderer.defaultConfig,
         cropInsetBitmap: Bitmap? = null,
-        context: Context? = null
+        context: Context? = null,
+        fallbackSketchVerticesFt: List<SketchVertexFt> = emptyList(),
+        fallbackDagLabel: String = "",
+        fallbackAreaDecimal: Double = 0.0
     ): Bitmap {
         val (shortSide, longSide) = when {
             config.pageSize.equals("A3", ignoreCase = true) -> 1754 to 2480
@@ -559,9 +579,24 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
         var curY = (204f + offY).coerceIn(176f, h * 0.45f)
         val contentLeft = (56f + offX).coerceIn(44f, 180f)
 
-        // Optional Cropped Plot / Map Inset Thumbnail Box
-        val insetRightReserve = if (cropInsetBitmap != null && !cropInsetBitmap.isRecycled) 300f else 0f
-        if (cropInsetBitmap != null && !cropInsetBitmap.isRecycled) {
+        // Cropped Plot / Map Inset Thumbnail Box (falls back to vector field sketch when vertices exist)
+        var generatedSketchBmp: Bitmap? = null
+        val effectiveInsetBmp = when {
+            cropInsetBitmap != null && !cropInsetBitmap.isRecycled -> cropInsetBitmap
+            fallbackSketchVerticesFt.size >= 3 -> {
+                generatedSketchBmp = DemarcationReportEngine.buildMiniFieldSketchBitmap(
+                    verticesFt = fallbackSketchVerticesFt,
+                    dagLabel = fallbackDagLabel,
+                    areaDecimal = fallbackAreaDecimal,
+                    sizePx = 520
+                )
+                generatedSketchBmp
+            }
+            else -> null
+        }
+
+        val insetRightReserve = if (effectiveInsetBmp != null && !effectiveInsetBmp.isRecycled) 300f else 0f
+        if (effectiveInsetBmp != null && !effectiveInsetBmp.isRecycled) {
             val boxW = 264f
             val boxH = 264f
             val boxLeft = w - boxW - 56f
@@ -577,7 +612,7 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
                 insetRect.right - pad,
                 insetRect.bottom - 34f
             )
-            canvas.drawBitmap(cropInsetBitmap, null, innerRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            canvas.drawBitmap(effectiveInsetBmp, null, innerRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
             val capP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#0F6B54")
                 textSize = 15f
@@ -586,6 +621,7 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
             }
             canvas.drawText("জমির ডিমার্কেশন স্কেচ", insetRect.centerX(), insetRect.bottom - 10f, capP)
         }
+        generatedSketchBmp?.recycle()
 
         val sectionTitle = VintagePaperRenderer.createInkPaint(
             context = context,
@@ -601,11 +637,12 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
             textSize = 21f,
             bold = false
         )
+        val hasCustomPaper = !paperCfg.customPaperUri.isNullOrBlank()
         val rowBg = Paint().apply {
-            color = if (paperCfg.enabled && paperCfg.preset != PaperPreset.CLEAN_WHITE) {
-                Color.argb(46, 23, 78, 61)
-            } else {
-                Color.parseColor("#F1F8F5")
+            color = when {
+                hasCustomPaper -> Color.argb(95, 255, 252, 244)
+                paperCfg.enabled && paperCfg.preset != PaperPreset.CLEAN_WHITE -> Color.argb(46, 23, 78, 61)
+                else -> Color.parseColor("#F1F8F5")
             }
         }
 
@@ -613,16 +650,29 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
             val rowRight = (w - 56f - reserveRight).coerceAtLeast(contentLeft + 360f)
             canvas.drawText(heading, contentLeft, curY, sectionTitle)
             curY += 16f
+            val valX = contentLeft + (rowRight - contentLeft) * 0.34f
+            val valMaxW = (rowRight - valX - 14f).toInt().coerceAtLeast(200)
+            val valTp = TextPaint(bodyPaint)
+
             rows.forEachIndexed { idx, (k, v) ->
+                val safeV = v.ifBlank { "-" }
+                val layout = StaticLayout.Builder.obtain(safeV, 0, safeV.length, valTp, valMaxW)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setLineSpacing(4f, 1.0f)
+                    .setIncludePad(false)
+                    .build()
+                val rowH = maxOf(42f, layout.height + 16f)
                 if (idx % 2 == 0) {
-                    canvas.drawRect(contentLeft, curY, rowRight, curY + 40f, rowBg)
+                    canvas.drawRect(contentLeft, curY, rowRight, curY + rowH, rowBg)
                 }
                 canvas.drawText(k, contentLeft + 14f, curY + 28f, bodyPaint)
-                val valX = contentLeft + (rowRight - contentLeft) * 0.42f
-                PngExporter.drawFittedText(canvas, v, valX, curY + 28f, rowRight - valX - 10f, bodyPaint)
-                curY += 42f
+                canvas.save()
+                canvas.translate(valX, curY + 8f)
+                layout.draw(canvas)
+                canvas.restore()
+                curY += rowH + 2f
             }
-            curY += 22f
+            curY += 20f
         }
 
         val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).format(Date(config.createdAtMillis))
@@ -649,12 +699,25 @@ Prepared via Digital Survey Workstation • ${profile.name} (${profile.phone})
 
         if (config.remarks.isNotBlank()) {
             canvas.drawText("৩. সার্ভেয়ার মন্তব্য ও নোট", contentLeft, curY, sectionTitle)
-            curY += 34f
-            config.remarks.lines().take(8).forEach { ln ->
-                PngExporter.drawFittedText(canvas, ln, contentLeft + 8f, curY, w - contentLeft - 80f, bodyPaint)
-                curY += 32f
-            }
             curY += 18f
+            val remarkW = (w - contentLeft - 64f).toInt().coerceAtLeast(320)
+            val remarkTp = TextPaint(bodyPaint)
+            config.remarks.lines().take(12).forEach { ln ->
+                if (curY < h - 220f) {
+                    val safeLn = ln.ifEmpty { " " }
+                    val rLayout = StaticLayout.Builder.obtain(safeLn, 0, safeLn.length, remarkTp, remarkW)
+                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                        .setLineSpacing(4f, 1.0f)
+                        .setIncludePad(false)
+                        .build()
+                    canvas.save()
+                    canvas.translate(contentLeft + 8f, curY)
+                    rLayout.draw(canvas)
+                    canvas.restore()
+                    curY += rLayout.height + 6f
+                }
+            }
+            curY += 16f
         }
 
         // Deterministic verification QR matrix block

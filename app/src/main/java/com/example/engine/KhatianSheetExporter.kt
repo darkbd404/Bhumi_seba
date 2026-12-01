@@ -140,37 +140,48 @@ object KhatianSheetExporter {
             context = context
         )
 
-        // Subtle Diagonal Watermark
-        val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(14, 107, 76, 37)
-            textSize = 92f
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.save()
-        canvas.translate(sheetW / 2f, sheetH / 2f)
-        canvas.rotate(-22f)
-        canvas.drawText("ভূমি সেবা ডিজিটাল • প্রাচীন খতিয়ান শৈলী (খসড়া)", 0f, 0f, wmPaint)
-        canvas.restore()
+        val hasCustomPaper = !khatianCfg.customPaperUri.isNullOrBlank() &&
+            khatianCfg.enabled && khatianCfg.preset != PaperPreset.CLEAN_WHITE
 
-        // Outer Double Cartographic Ledger Border
+        // Only draw diagonal draft watermark when user explicitly enables it and no custom Khatian photo is active
+        if (khatianCfg.enableWatermark && !hasCustomPaper) {
+            val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(14, 107, 76, 37)
+                textSize = 92f
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.save()
+            canvas.translate(sheetW / 2f, sheetH / 2f)
+            canvas.rotate(-22f)
+            canvas.drawText("ভূমি সেবা ডিজিটাল • প্রাচীন খতিয়ান শৈলী (খসড়া)", 0f, 0f, wmPaint)
+            canvas.restore()
+        }
+
+        // Outer Double Cartographic Ledger Border (keep lighter when user supplies own scanned Khatian paper)
         val outerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_INK_GREEN
+            color = if (hasCustomPaper) Color.argb(135, 43, 28, 16) else COLOR_INK_GREEN
             style = Paint.Style.STROKE
-            strokeWidth = 5f
+            strokeWidth = if (hasCustomPaper) 2.2f else 5f
         }
         val innerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_INK_GOLD
+            color = if (hasCustomPaper) Color.argb(95, 140, 107, 50) else COLOR_INK_GOLD
             style = Paint.Style.STROKE
-            strokeWidth = 2f
+            strokeWidth = if (hasCustomPaper) 1.2f else 2f
         }
-        val bPad = 18f
-        canvas.drawRect(bPad, bPad, sheetW - bPad, sheetH - bPad, outerBorder)
-        canvas.drawRect(bPad + 9f, bPad + 9f, sheetW - bPad - 9f, sheetH - bPad - 9f, innerBorder)
+        if (!hasCustomPaper) {
+            val bPad = 18f
+            canvas.drawRect(bPad, bPad, sheetW - bPad, sheetH - bPad, outerBorder)
+            canvas.drawRect(bPad + 9f, bPad + 9f, sheetW - bPad - 9f, sheetH - bPad - 9f, innerBorder)
+        }
 
         val cLeft = margin.toFloat()
         val cRight = (sheetW - margin).toFloat()
         val contentW = cRight - cLeft
+        val textOffX = (khatianCfg.textOffsetX * 2.5f).coerceIn(-60f, 160f)
+        val textOffY = (khatianCfg.textOffsetY * 2.5f).coerceIn(-60f, 180f)
+        canvas.save()
+        canvas.translate(textOffX, textOffY)
         var y = margin.toFloat()
 
         // 1. Header with App Emblem & Classic Bangladesh Form 5462/5463 Title
@@ -221,12 +232,14 @@ object KhatianSheetExporter {
 
         y += 102f
 
-        // Admin info bar (Div / Dist / Upazila / Mouza / JL / Resa / Tauzi)
-        val metaBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_CARD }
+        // Admin info bar (transparent wash when custom Khatian image is active so scanned paper shows cleanly)
+        val metaBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (hasCustomPaper) Color.argb(115, 252, 248, 236) else COLOR_CARD
+        }
         val metaStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_GRID
+            color = if (hasCustomPaper) Color.argb(150, 43, 28, 16) else COLOR_GRID
             style = Paint.Style.STROKE
-            strokeWidth = 2.2f
+            strokeWidth = if (hasCustomPaper) 1.6f else 2.2f
         }
         val metaRect = RectF(cLeft, y, cRight, y + 72f)
         canvas.drawRect(metaRect, metaBg)
@@ -246,12 +259,12 @@ object KhatianSheetExporter {
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK_MUTED
             textSize = 17f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = banglaBold
         }
         val valPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK_DARK
             textSize = 22f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = banglaBold
         }
         metaFields.forEachIndexed { idx, (lbl, value) ->
             val fx = cLeft + idx * fieldW
@@ -282,7 +295,9 @@ object KhatianSheetExporter {
             colXs[i + 1] = colXs[i] + contentW * colWeights[i]
         }
 
-        val hdrFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E3EAD8") }
+        val hdrFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (hasCustomPaper) Color.argb(125, 250, 245, 232) else Color.parseColor("#E3EAD8")
+        }
         val hdrRect = RectF(cLeft, y, cRight, y + tableHeaderH)
         canvas.drawRect(hdrRect, hdrFill)
         canvas.drawRect(hdrRect, metaStroke)
@@ -291,15 +306,15 @@ object KhatianSheetExporter {
         canvas.drawLine(cLeft, subHdrY, cRight, subHdrY, metaStroke)
 
         val colHdrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = COLOR_INK_GREEN
+            color = if (hasCustomPaper) COLOR_INK_DARK else COLOR_INK_GREEN
             textSize = 17f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = banglaBold
             textAlign = Paint.Align.CENTER
         }
         val colNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COLOR_INK_DARK
             textSize = 16f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = banglaBold
             textAlign = Paint.Align.CENTER
         }
 
@@ -368,7 +383,9 @@ object KhatianSheetExporter {
         for (r in 0 until rowCount) {
             val rBottom = rowY + rowH
             if (r % 2 == 1) {
-                val altPaint = Paint().apply { color = Color.argb(24, 27, 77, 62) }
+                val altPaint = Paint().apply {
+                    color = if (hasCustomPaper) Color.argb(42, 255, 252, 244) else Color.argb(24, 27, 77, 62)
+                }
                 canvas.drawRect(cLeft, rowY, cRight, rBottom, altPaint)
             }
             canvas.drawLine(cLeft, rBottom, cRight, rBottom, rowStroke)
@@ -539,7 +556,9 @@ object KhatianSheetExporter {
             Paint(cellBoldPaint).apply { color = COLOR_INK_GREEN; textSize = 17f }
         )
 
-        val profBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EFE5C7") }
+        val profBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (hasCustomPaper) Color.argb(128, 250, 244, 228) else Color.parseColor("#EFE5C7")
+        }
         canvas.drawRoundRect(rightProfRect, 10f, 10f, profBg)
         canvas.drawRoundRect(rightProfRect, 10f, 10f, outerBorder)
 
@@ -589,10 +608,11 @@ object KhatianSheetExporter {
             Paint(badgeTextPaint).apply { textSize = 17f }
         )
 
+        canvas.restore()
         val disclaimerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#8C1D18")
             textSize = 15f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = banglaBold
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText("ব্যক্তিগত ব্যবহারের কপি — সরকারি রেজিস্টার/রেকর্ড নয়; নিবন্ধিত দলিল/সরকারি পর্চাই আইনত গ্রাহ্য", sheetW / 2f, sheetH - 8f, disclaimerPaint)

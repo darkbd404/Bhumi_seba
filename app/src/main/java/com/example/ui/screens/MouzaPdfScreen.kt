@@ -2385,13 +2385,13 @@ fun MouzaPdfScreen(
                 }
 
                 Text(
-                    text = "📥 ডিমার্কেশন ও মৌজা নকশা ডাউনলোড (PNG / PDF আলাদা বা যৌথ):",
+                    text = "📥 ডিমার্কেশন ও মৌজা নকশা ডাউনলোড (৩ ভাবে + বিস্তারিত রিপোর্ট):",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                // 1. Dual Side-by-Side Demarcation Sheet
+                // 1. Field-Level Pen/Pencil Demarcation Sketch Only
                 androidx.compose.material3.Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -2399,65 +2399,12 @@ fun MouzaPdfScreen(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "১. যৌথ ডুয়াল শিট (মৌজা নকশা ও ডিমার্কেশন ২ পাশে)",
+                            text = DemarcationExportMode.DEMARCATION_ONLY.labelBn,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "বাম পাশে মৌজা ম্যাপ ক্রপ + ডান পাশে নিট ডিমার্কেশন ভেক্টর ও মাপের টেবিল",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    viewModel.exportDemarcationSheet(DemarcationExportMode.DUAL_SIDE_BY_SIDE, asPdf = false)
-                                    showReportSheet = false
-                                },
-                                enabled = state.selectedPlots.isNotEmpty() && !state.isExporting,
-                                modifier = Modifier.weight(1f).testTag("mouza_dual_export_png_button"),
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("ডুয়াল PNG")
-                            }
-                            Button(
-                                onClick = {
-                                    viewModel.exportDemarcationSheet(DemarcationExportMode.DUAL_SIDE_BY_SIDE, asPdf = true)
-                                    showReportSheet = false
-                                },
-                                enabled = state.selectedPlots.isNotEmpty() && !state.isExporting,
-                                modifier = Modifier.weight(1f).testTag("mouza_dual_export_pdf_button"),
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("ডুয়াল PDF")
-                            }
-                        }
-                    }
-                }
-
-                // 2. Customer Demarcation Naksha Only
-                androidx.compose.material3.Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "২. শুধু ডিমার্কেশন নকশা (গ্রাহক কপি)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "কাস্টমারকে দেওয়ার জন্য পরিচ্ছন্ন বাহু-টু-বাহু ও কোনা-কর্ণ ডিমার্কেশন নকশা",
+                            text = DemarcationExportMode.DEMARCATION_ONLY.subtitleBn,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2477,7 +2424,7 @@ fun MouzaPdfScreen(
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("ডিমার্কেশন PNG")
+                                Text("স্কেচ PNG")
                             }
                             Button(
                                 onClick = {
@@ -2491,13 +2438,13 @@ fun MouzaPdfScreen(
                             ) {
                                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("ডিমার্কেশন PDF")
+                                Text("স্কেচ PDF")
                             }
                         }
                     }
                 }
 
-                // 3. Official Mouza Report (moza_report style)
+                // 2. Dual Side-by-Side (Left Mouza Crop + Right Field Pen/Pencil Sketch)
                 androidx.compose.material3.Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -2505,12 +2452,12 @@ fun MouzaPdfScreen(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "৩. মৌজা পরিমাপ রিপোর্ট (Moza Report)",
+                            text = DemarcationExportMode.DUAL_SIDE_BY_SIDE.labelBn,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "জমির পরিমাণ, দাগ, বাহু, শতক, দুরত্ব, কোনা শেপ ও আঁকাবাঁকা হিসাব রিপোর্ট",
+                            text = DemarcationExportMode.DUAL_SIDE_BY_SIDE.subtitleBn,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2520,37 +2467,37 @@ fun MouzaPdfScreen(
                         ) {
                             Button(
                                 onClick = {
-                                    viewModel.exportDemarcationSheet(DemarcationExportMode.MOUZA_REPORT, asPdf = false)
+                                    viewModel.exportDemarcationSheet(DemarcationExportMode.DUAL_SIDE_BY_SIDE, asPdf = false)
                                     showReportSheet = false
                                 },
                                 enabled = state.selectedPlots.isNotEmpty() && !state.isExporting,
-                                modifier = Modifier.weight(1f).testTag("mouza_report_png_button"),
+                                modifier = Modifier.weight(1f).testTag("mouza_dual_export_png_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("রিপোর্ট PNG")
+                                Text("২-পাশে PNG")
                             }
                             Button(
                                 onClick = {
-                                    viewModel.exportDemarcationSheet(DemarcationExportMode.MOUZA_REPORT, asPdf = true)
+                                    viewModel.exportDemarcationSheet(DemarcationExportMode.DUAL_SIDE_BY_SIDE, asPdf = true)
                                     showReportSheet = false
                                 },
                                 enabled = state.selectedPlots.isNotEmpty() && !state.isExporting,
-                                modifier = Modifier.weight(1f).testTag("mouza_report_pdf_button"),
+                                modifier = Modifier.weight(1f).testTag("mouza_dual_export_pdf_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("রিপোর্ট PDF")
+                                Text("২-পাশে PDF")
                             }
                         }
                     }
                 }
 
-                // 4. Mouza Crop Only
+                // 3. Mouza Map Only
                 androidx.compose.material3.Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -2558,12 +2505,12 @@ fun MouzaPdfScreen(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "৪. শুধু মূল মৌজা শিট",
+                            text = DemarcationExportMode.MOUZA_ONLY.labelBn,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "চিহ্নিত দাগসহ মূল মৌজা ম্যাপের অংশবিশেষ",
+                            text = DemarcationExportMode.MOUZA_ONLY.subtitleBn,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2596,6 +2543,57 @@ fun MouzaPdfScreen(
                                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("মৌজা PDF")
+                            }
+                        }
+                    }
+                }
+
+                // 4. Official Mouza Report
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = DemarcationExportMode.MOUZA_REPORT.labelBn,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = DemarcationExportMode.MOUZA_REPORT.subtitleBn,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.exportDemarcationSheet(DemarcationExportMode.MOUZA_REPORT, asPdf = false)
+                                    showReportSheet = false
+                                },
+                                enabled = state.selectedPlots.isNotEmpty() && !state.isExporting,
+                                modifier = Modifier.weight(1f).testTag("mouza_report_png_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("রিপোর্ট PNG")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.exportDemarcationSheet(DemarcationExportMode.MOUZA_REPORT, asPdf = true)
+                                    showReportSheet = false
+                                },
+                                enabled = state.selectedPlots.isNotEmpty() && !state.isExporting,
+                                modifier = Modifier.weight(1f).testTag("mouza_report_pdf_button"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("রিপোর্ট PDF")
                             }
                         }
                     }

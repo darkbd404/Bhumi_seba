@@ -39,6 +39,7 @@ import com.example.model.ScaleCalibrationProfile
 import com.example.model.SerializablePoint
 import com.example.model.SerializedMouzaPlot
 import com.example.model.ShoelaceStepRow
+import com.example.model.SketchVertexFt
 import com.example.ui.theme.PlotPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1357,6 +1358,23 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
             "উত্তর: ${analysis.edges[0].formattedFt}' • পূর্ব: ${analysis.edges[1].formattedFt}' • দক্ষিণ: ${analysis.edges[2].formattedFt}' • পশ্চিম: ${analysis.edges[3].formattedFt}'"
         } else armsText
 
+        val cropPath = state.displayBitmap?.let { bmp ->
+            runCatching {
+                val insetBmp = DemarcationReportEngine.buildCroppedPlotInsetBitmap(
+                    sourceBitmap = bmp,
+                    polygonNorm = poly,
+                    dagLabel = analysis.dagNumber,
+                    sizePx = 560
+                )
+                val cropFile = File(appContext.cacheDir, "handoff_crop_latest.png")
+                FileOutputStream(cropFile).use { fos ->
+                    insetBmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
+                }
+                insetBmp.recycle()
+                cropFile.absolutePath
+            }.getOrNull()
+        }
+
         return MeasuredPlotHandoff(
             dagNumber = analysis.dagNumber,
             khatianNumber = analysis.khatianNumber,
@@ -1373,7 +1391,9 @@ class MouzaPdfViewModel(application: Application) : AndroidViewModel(application
             curvedBoundaryText = curveText,
             boundariesCompassText = compass,
             scaleLabel = "${state.selectedScale.labelBn} (${state.selectedScale.ratioLabel})",
-            sourceName = if (activeIsPdf) "Mouza PDF" else "Mouza Image"
+            sourceName = if (activeIsPdf) "Mouza PDF" else "Mouza Image",
+            sketchVerticesFt = analysis.vertices.map { SketchVertexFt(it.label, it.xFt, it.yFt) },
+            sketchCropPath = cropPath
         )
     }
 

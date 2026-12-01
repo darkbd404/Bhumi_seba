@@ -188,6 +188,15 @@ object PngExporter {
         return floatArrayOf(left, top, right, bottom)
     }
 
+    private data class AnnotatedCropResult(
+        val mapBitmap: Bitmap,
+        val mapSpanFeetWidth: Double,
+        val totalSqFt: Double,
+        val totalPerimeterFt: Double,
+        val plotRows: List<SheetPlotRow>,
+        val sheetCodeSuffix: String = ""
+    )
+
     private suspend fun buildMouzaSheetBitmap(
         context: Context,
         sourceBitmap: Bitmap,
@@ -204,6 +213,54 @@ object PngExporter {
         selectedOnly: Boolean,
         surveyorProfile: SurveyorProfile
     ): Bitmap {
+        val cropped = renderAnnotatedMouzaCropResult(
+            sourceBitmap = sourceBitmap,
+            plots = plots,
+            sqFeetPerGridPixel = sqFeetPerGridPixel,
+            docFile = docFile,
+            isPdf = isPdf,
+            pageIndex = pageIndex,
+            pageWidthPts = pageWidthPts,
+            pageHeightPts = pageHeightPts,
+            scale = scale,
+            calibrationMultiplier = calibrationMultiplier,
+            selectedOnly = selectedOnly
+        )
+        val sheetTitle = if (khatianTitle.isNotBlank()) khatianTitle else "ডিজিটাল মৌজা নকশা শিট (${plots.size}টি প্লট)"
+        val calibLabel = String.format(Locale.US, "%.2fx", calibrationMultiplier)
+        val methodExplanation =
+            "কিভাবে পরিমাপ হলো: ${scale.labelBn} (${scale.ratioLabel}, ক্যালিব্রেশন $calibLabel) স্কেলে গাউসিয়ান বহুভুজ (Shoelace) ও স্কেল রেশিও সূত্রে পরিমাপ। ১ শতাংশ = ৪৩৫.৬ বর্গফুট • ১ কাঠা = ৭২০ বর্গফুট • ১ চেইন = ৬৬ ফুট।"
+
+        return composeClassicMouzaSheet(
+            context = context,
+            mapBitmap = cropped.mapBitmap,
+            sheetTitle = sheetTitle,
+            scaleLabel = "${scale.labelEn} (${scale.ratioLabel})",
+            mapSpanFeetWidth = cropped.mapSpanFeetWidth,
+            totalSqFt = cropped.totalSqFt,
+            totalPerimeterFeet = cropped.totalPerimeterFt,
+            plotRows = cropped.plotRows,
+            methodExplanation = methodExplanation,
+            surveyorProfile = surveyorProfile,
+            sheetCode = "BS-MOUZA-${pageIndex + 1}"
+        ).also {
+            cropped.mapBitmap.recycle()
+        }
+    }
+
+    private suspend fun renderAnnotatedMouzaCropResult(
+        sourceBitmap: Bitmap,
+        plots: List<MouzaPlot>,
+        sqFeetPerGridPixel: Double,
+        docFile: File?,
+        isPdf: Boolean,
+        pageIndex: Int,
+        pageWidthPts: Int,
+        pageHeightPts: Int,
+        scale: MouzaScale,
+        calibrationMultiplier: Double,
+        selectedOnly: Boolean
+    ): AnnotatedCropResult {
         if (selectedOnly) {
             require(plots.isNotEmpty()) { "কোনো দাগ সিলেক্ট করা হয়নি।" }
         }
@@ -461,27 +518,13 @@ object PngExporter {
         // Feet represented across map width for accurate graphic scale bar
         val pageFeetW = (pageWidthPts / 72.0) * scale.feetPerInch * sqrt(calibrationMultiplier)
         val mapSpanFeetW = (spanW * pageFeetW).coerceAtLeast(10.0)
-        val totalArea = LandCalculators.fromSqFeet(totalSqFt)
-        val sheetTitle = if (khatianTitle.isNotBlank()) khatianTitle else "ডিজিটাল মৌজা নকশা শিট (${plots.size}টি প্লট)"
-        val calibLabel = String.format(Locale.US, "%.2fx", calibrationMultiplier)
-        val methodExplanation =
-            "কিভাবে পরিমাপ হলো: ${scale.labelBn} (${scale.ratioLabel}, ক্যালিব্রেশন $calibLabel) স্কেলে গাউসিয়ান বহুভুজ (Shoelace) ও স্কেল রেশিও সূত্রে পরিমাপ। ১ শতাংশ = ৪৩৫.৬ বর্গফুট • ১ কাঠা = ৭২০ বর্গফুট • ১ চেইন = ৬৬ ফুট।"
-
-        return composeClassicMouzaSheet(
-            context = context,
+        return AnnotatedCropResult(
             mapBitmap = mapBitmap,
-            sheetTitle = sheetTitle,
-            scaleLabel = "${scale.labelEn} (${scale.ratioLabel})",
             mapSpanFeetWidth = mapSpanFeetW,
             totalSqFt = totalSqFt,
-            totalPerimeterFeet = totalPerimeterFt,
-            plotRows = plotRows,
-            methodExplanation = methodExplanation,
-            surveyorProfile = surveyorProfile,
-            sheetCode = "BS-MOUZA-${pageIndex + 1}"
-        ).also {
-            mapBitmap.recycle()
-        }
+            totalPerimeterFt = totalPerimeterFt,
+            plotRows = plotRows
+        )
     }
 
     /**
@@ -563,26 +606,64 @@ object PngExporter {
         mouzaScale: MouzaScale,
         surveyorProfile: SurveyorProfile
     ): Bitmap {
+        val cropped = renderAnnotatedMapCropResult(
+            pointsLatLon = pointsLatLon,
+            mode = mode,
+            layer = layer,
+            showLabelsOverlay = showLabelsOverlay,
+            areaSqMeters = areaSqMeters,
+            fallbackBitmap = fallbackBitmap,
+            fallbackCropRect = fallbackCropRect,
+            mouzaScale = mouzaScale
+        )
+        val codeSuffix = cropped.sheetCodeSuffix.ifBlank { "01" }
+        val methodExplanation =
+            "কিভাবে পরিমাপ হলো: ${layer.titleEn} স্যাটেলাইট ম্যাপ ও মৌজা স্কেল ${mouzaScale.labelBn} (${mouzaScale.ratioLabel}, ১\"=${mouzaScale.feetPerInch.toInt()} ফু) অনুপাতে হিসাব। ১ শতাংশ = ৪৩৫.৬ বর্গফুট।"
+
+        return composeClassicMouzaSheet(
+            context = context,
+            mapBitmap = cropped.mapBitmap,
+            sheetTitle = summaryHeader.ifBlank { "স্যাটেলাইট মৌজা পরিমাপ শিট" },
+            scaleLabel = "${mouzaScale.ratioLabel} • ${layer.titleEn} $codeSuffix",
+            mapSpanFeetWidth = cropped.mapSpanFeetWidth,
+            totalSqFt = cropped.totalSqFt,
+            totalPerimeterFeet = cropped.totalPerimeterFt,
+            plotRows = cropped.plotRows,
+            methodExplanation = methodExplanation,
+            surveyorProfile = surveyorProfile,
+            sheetCode = "BS-MAP-$codeSuffix"
+        ).also {
+            cropped.mapBitmap.recycle()
+        }
+    }
+
+    private suspend fun renderAnnotatedMapCropResult(
+        pointsLatLon: List<Pair<Double, Double>>,
+        mode: String,
+        layer: MapLayerOption,
+        showLabelsOverlay: Boolean,
+        areaSqMeters: Double,
+        fallbackBitmap: Bitmap?,
+        fallbackCropRect: RectF?,
+        mouzaScale: MouzaScale
+    ): AnnotatedCropResult {
         if (pointsLatLon.isEmpty()) {
-            val rawBmp = fallbackBitmap ?: Bitmap.createBitmap(1200, 840, Bitmap.Config.ARGB_8888).apply {
-                Canvas(this).drawColor(Color.parseColor("#EBF2EE"))
+            val rawBmp = if (fallbackBitmap != null && !fallbackBitmap.isRecycled) {
+                fallbackBitmap.copy(Bitmap.Config.ARGB_8888, false).also { fallbackBitmap.recycle() }
+            } else {
+                Bitmap.createBitmap(1200, 840, Bitmap.Config.ARGB_8888).apply {
+                    Canvas(this).drawColor(Color.parseColor("#EBF2EE"))
+                }
             }
             val sqFt = areaSqMeters * LandCalculators.SQ_FT_PER_SQ_METER
-            return composeClassicMouzaSheet(
-                context = context,
+            return AnnotatedCropResult(
                 mapBitmap = rawBmp,
-                sheetTitle = summaryHeader,
-                scaleLabel = "${mouzaScale.ratioLabel} • ${layer.titleEn}",
                 mapSpanFeetWidth = 300.0,
                 totalSqFt = sqFt,
-                totalPerimeterFeet = 0.0,
+                totalPerimeterFt = 0.0,
                 plotRows = emptyList(),
-                methodExplanation = "কিভাবে পরিমাপ হলো: ${layer.titleEn} স্যাটেলাইট ও মৌজা স্কেল (${mouzaScale.labelBn}) অনুপাতে হিসাব। ১ শতাংশ = ৪৩৫.৬ বর্গফুট।",
-                surveyorProfile = surveyorProfile,
-                sheetCode = "BS-SAT-01"
-            ).also {
-                if (fallbackBitmap != null && !fallbackBitmap.isRecycled) fallbackBitmap.recycle()
-            }
+                sheetCodeSuffix = "SAT"
+            )
         }
 
         fun ll2m(lat: Double, lon: Double): Pair<Double, Double> {
@@ -961,24 +1042,14 @@ object PngExporter {
             )
         )
 
-        val methodExplanation =
-            "কিভাবে পরিমাপ হলো: ${layer.titleEn} (Z$tileZ) স্যাটেলাইট ম্যাপ ও মৌজা স্কেল ${mouzaScale.labelBn} (${mouzaScale.ratioLabel}, ১\"=${mouzaScale.feetPerInch.toInt()} ফু) অনুপাতে হিসাব। ১ শতাংশ = ৪৩৫.৬ বর্গফুট।"
-
-        return composeClassicMouzaSheet(
-            context = context,
+        return AnnotatedCropResult(
             mapBitmap = mapLayerBitmap,
-            sheetTitle = summaryHeader.ifBlank { "স্যাটেলাইট মৌজা পরিমাপ শিট" },
-            scaleLabel = "${mouzaScale.ratioLabel} • ${layer.titleEn} Z$tileZ",
             mapSpanFeetWidth = groundSpanFtW,
             totalSqFt = sqFeet,
-            totalPerimeterFeet = totalPerimeterFt,
+            totalPerimeterFt = totalPerimeterFt,
             plotRows = rows,
-            methodExplanation = methodExplanation,
-            surveyorProfile = surveyorProfile,
-            sheetCode = "BS-MAP-Z$tileZ"
-        ).also {
-            mapLayerBitmap.recycle()
-        }
+            sheetCodeSuffix = "Z$tileZ"
+        )
     }
 
     /**
@@ -1601,12 +1672,10 @@ object PngExporter {
 
         val outBitmap = when (mode) {
             DemarcationExportMode.DUAL_SIDE_BY_SIDE -> {
-                val cropBmp = buildMouzaSheetBitmap(
-                    context = context,
+                val cropRes = renderAnnotatedMouzaCropResult(
                     sourceBitmap = sourceBitmap,
                     plots = plots,
                     sqFeetPerGridPixel = sqFeetPerGridPixel,
-                    khatianTitle = khatianTitle,
                     docFile = docFile,
                     isPdf = isPdf,
                     pageIndex = pageIndex,
@@ -1614,17 +1683,16 @@ object PngExporter {
                     pageHeightPts = pageHeightPts,
                     scale = scale,
                     calibrationMultiplier = calibrationMultiplier,
-                    selectedOnly = true,
-                    surveyorProfile = surveyorProfile
+                    selectedOnly = true
                 )
                 val dual = DemarcationReportEngine.buildDualSideBySideBitmap(
                     context = context,
-                    mouzaCropBitmap = cropBmp,
+                    mouzaCropBitmap = cropRes.mapBitmap,
                     analysis = analysis,
                     scale = scale,
                     surveyorProfile = surveyorProfile
                 )
-                cropBmp.recycle()
+                cropRes.mapBitmap.recycle()
                 dual
             }
             DemarcationExportMode.DEMARCATION_ONLY -> {
@@ -1705,8 +1773,7 @@ object PngExporter {
 
         val outBitmap = when (mode) {
             DemarcationExportMode.DUAL_SIDE_BY_SIDE -> {
-                val satCrop = buildRealMapSheetBitmap(
-                    context = context,
+                val satCropRes = renderAnnotatedMapCropResult(
                     pointsLatLon = pointsLatLon,
                     mode = "area",
                     layer = layer,
@@ -1714,17 +1781,15 @@ object PngExporter {
                     areaSqMeters = areaSqMeters,
                     fallbackBitmap = fallbackBitmap,
                     fallbackCropRect = fallbackCropRect,
-                    summaryHeader = "স্যাটেলাইট জমি ডিমার্কেশন",
-                    mouzaScale = mouzaScale,
-                    surveyorProfile = surveyorProfile
+                    mouzaScale = mouzaScale
                 )
                 DemarcationReportEngine.buildDualSideBySideBitmap(
                     context = context,
-                    mouzaCropBitmap = satCrop,
+                    mouzaCropBitmap = satCropRes.mapBitmap,
                     analysis = analysis,
                     scale = mouzaScale,
                     surveyorProfile = surveyorProfile
-                ).also { satCrop.recycle() }
+                ).also { satCropRes.mapBitmap.recycle() }
             }
             DemarcationExportMode.DEMARCATION_ONLY -> {
                 fallbackBitmap?.recycle()

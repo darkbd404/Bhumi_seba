@@ -27,6 +27,7 @@ import com.example.model.SavedMeasurementRecord
 import com.example.model.SavedProjectType
 import com.example.model.SavedSurveyProject
 import com.example.model.SerializableLatLon
+import com.example.model.SketchVertexFt
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -626,7 +627,8 @@ class RealMapViewModel(application: Application) : AndroidViewModel(application)
             boundariesCompassText = compass,
             coordinatesSummary = coordStr,
             scaleLabel = "${state.selectedMouzaScale.labelBn} (${state.selectedMouzaScale.ratioLabel})",
-            sourceName = "${state.selectedLayer.titleEn} Satellite"
+            sourceName = "${state.selectedLayer.titleEn} Satellite",
+            sketchVerticesFt = analysis.vertices.map { SketchVertexFt(it.label, it.xFt, it.yFt) }
         )
     }
 

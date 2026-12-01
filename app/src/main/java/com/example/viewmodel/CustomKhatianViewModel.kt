@@ -549,6 +549,10 @@ class CustomKhatianViewModel(application: Application) : AndroidViewModel(applic
         _uiState.update { it.copy(statusMessage = null) }
     }
 
+    fun showStatusHint(message: String) {
+        _uiState.update { it.copy(statusMessage = message) }
+    }
+
     private fun resolveFileName(uri: Uri): String {
         appContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
